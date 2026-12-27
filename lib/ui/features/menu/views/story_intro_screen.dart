@@ -35,9 +35,9 @@ class _StoryIntroScreenState extends State<StoryIntroScreen> {
       accent: Color(0xFFEF4444),
     ),
     (
-      title: '4 ZORLU DİYAR VE GİZEMLİ SON ŞATO!',
+      title: '7 ZORLU DİYAR VE GİZEMLİ SON ŞATO!',
       body:
-          'Yeşil Köprü, Kaygan Buzul, Lav Mağarası ve Fırtına Kulesi\'ni aş! Kedi Boss sadece en son bölümde ortaya çıkacak — ona ulaş ve prensesi kurtar!',
+          'Yeşil Köprü, Buzul, Lav, Fırtına, Mantar Ormanı, Kum Piramidi ve Karanlık Zindan\'ı aş! Sandıkları açıp süper güçler kazan, 8. Final Bölümde Kedi Boss\'u yen!',
       asset: 'assets/images/knight_avatar.png',
       badge: 'HİKAYE 3 / 3',
       accent: Color(0xFFFFCA3A),

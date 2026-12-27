@@ -149,7 +149,7 @@ class _VictoryScreenState extends State<VictoryScreen>
                               icon: Icons.replay_rounded,
                               tone: ClashButtonTone.gold,
                               fontSize: 15,
-                              onPressed: () => widget.vm.startLevel(5),
+                              onPressed: () => widget.vm.startLevel(8),
                             ),
                             const SizedBox(width: 14),
                             ClashButton(

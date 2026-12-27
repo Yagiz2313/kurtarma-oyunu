@@ -43,7 +43,8 @@ class AppFlowViewModel extends ChangeNotifier {
       _seenIntro = true;
       _screen = AppScreen.storyIntro;
     } else {
-      _activeLevelNumber = progress.highestUnlockedLevel.clamp(1, 5);
+      _activeLevelNumber =
+          progress.highestUnlockedLevel.clamp(1, LevelBlueprints.totalLevels);
       _screen = AppScreen.playing;
     }
     notifyListeners();
@@ -88,7 +89,7 @@ class AppFlowViewModel extends ChangeNotifier {
       crowns: crowns,
       starsCollected: starsCollected,
     );
-    if (levelNumber == 5) {
+    if (levelNumber == LevelBlueprints.totalLevels) {
       _lastVictoryCrowns = crowns;
       _lastVictoryStars = starsCollected;
       _screen = AppScreen.victory;
@@ -98,7 +99,7 @@ class AppFlowViewModel extends ChangeNotifier {
 
   void goToNextLevel() {
     _audio.playSfx('click');
-    if (_activeLevelNumber < 5) {
+    if (_activeLevelNumber < LevelBlueprints.totalLevels) {
       _activeLevelNumber++;
       _screen = AppScreen.playing;
       notifyListeners();

@@ -3,6 +3,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../data/services/sprite_loader.dart';
+import '../../../../domain/levels/level_blueprints.dart';
 import '../../../../domain/models/game_entities.dart';
 import '../../../../domain/models/level_config.dart';
 import '../../../core/clash_widgets.dart';
@@ -195,6 +196,7 @@ class _GameScreenState extends State<GameScreen>
                       ),
                       child: _buildTopHud(),
                     ),
+                    _buildActivePowerUpsRow(),
                     // Helpful level tip banner during first 5 seconds
                     if (_engine.phase == GamePhase.playing &&
                         _engine.worldTime < 5.5)
@@ -485,12 +487,12 @@ class _GameScreenState extends State<GameScreen>
         ),
         const SizedBox(width: 8),
 
-        // Right: Stars, Key (Level 4), Mute, Pause
+        // Right: Coins, Stars, Multi-Key (Levels 4 & 7), Mute, Pause
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
               decoration: BoxDecoration(
                 color: const Color(0xFF132247).withValues(alpha: 0.88),
                 borderRadius: BorderRadius.circular(14),
@@ -499,25 +501,46 @@ class _GameScreenState extends State<GameScreen>
               child: Row(
                 children: [
                   const Icon(
+                    Icons.monetization_on_rounded,
+                    color: Color(0xFFFBBF24),
+                    size: 16,
+                  ),
+                  const SizedBox(width: 3),
+                  ClashText(
+                    '${_engine.coinsCollected}',
+                    fontSize: 12.5,
+                    strokeWidth: 2.4,
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(
                     Icons.star_rounded,
                     color: Color(0xFFFFD54F),
-                    size: 18,
+                    size: 17,
                   ),
-                  const SizedBox(width: 4),
+                  const SizedBox(width: 3),
                   ClashText(
                     '${_engine.starsCollected}/${_engine.totalStars}',
-                    fontSize: 13,
-                    strokeWidth: 2.6,
+                    fontSize: 12.5,
+                    strokeWidth: 2.4,
                   ),
                   if (_engine.level.requiresKey) ...[
                     const SizedBox(width: 8),
                     Icon(
                       Icons.vpn_key_rounded,
-                      size: 18,
+                      size: 17,
                       color: _engine.hasCastleKey
                           ? const Color(0xFFFDE047)
-                          : Colors.white24,
+                          : Colors.white38,
                     ),
+                    if (_engine.level.requiredKeys > 1) ...[
+                      const SizedBox(width: 2),
+                      ClashText(
+                        '${_engine.keysCollected}/${_engine.level.requiredKeys}',
+                        fontSize: 11.5,
+                        color: const Color(0xFFFDE047),
+                        strokeWidth: 2.2,
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -537,6 +560,63 @@ class _GameScreenState extends State<GameScreen>
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildActivePowerUpsRow() {
+    final p = _engine.player;
+    final pills = <Widget>[];
+    if (p.hasSpeedBoost) {
+      pills.add(_powerPill(
+        icon: Icons.bolt_rounded,
+        label: 'HIZ ${p.speedBoostTimer.ceil()}s',
+        color: const Color(0xFF0EA5E9),
+      ));
+    }
+    if (p.hasDoubleJump) {
+      pills.add(_powerPill(
+        icon: Icons.keyboard_double_arrow_up_rounded,
+        label: '2x ZIPLAMA ${p.doubleJumpTimer.ceil()}s',
+        color: const Color(0xFFEAB308),
+      ));
+    }
+    if (p.hasFireSword) {
+      pills.add(_powerPill(
+        icon: Icons.local_fire_department_rounded,
+        label: 'ATEŞ KILICI ${p.fireSwordTimer.ceil()}s',
+        color: const Color(0xFFEA580C),
+      ));
+    }
+    if (pills.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(spacing: 6, runSpacing: 4, children: pills),
+      ),
+    );
+  }
+
+  Widget _powerPill({
+    required IconData icon,
+    required String label,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white, width: 1.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white, size: 14),
+          const SizedBox(width: 4),
+          ClashText(label, fontSize: 10.5, strokeWidth: 2.2),
+        ],
+      ),
     );
   }
 
@@ -770,9 +850,9 @@ class _GameScreenState extends State<GameScreen>
             ClashCrownsRow(earned: _engine.earnedCrowns, size: 34),
             const SizedBox(height: 8),
             Text(
-              nextNum == 5
-                  ? 'Harika Şövalye Yağız! Şimdi son şato ve Kedi Boss zamanı!'
-                  : 'Toplanan Yıldız: ${_engine.starsCollected} / ${_engine.totalStars} • Yeni zorluk seni bekliyor!',
+              nextNum == LevelBlueprints.totalLevels
+                  ? 'Harika Şövalye Yağız! Şimdi 8. Final Şato ve Kedi Boss zamanı!'
+                  : 'Yıldız: ${_engine.starsCollected}/${_engine.totalStars} • Altın: ${_engine.coinsCollected} • Yeni zorluk seni bekliyor!',
               style: const TextStyle(
                 color: Color(0xFFDBEAFE),
                 fontSize: 13.5,
@@ -791,9 +871,13 @@ class _GameScreenState extends State<GameScreen>
                 ),
                 const SizedBox(width: 14),
                 ClashButton(
-                  label: nextNum == 5 ? 'FİNAL BOSS\'A GİT!' : 'SONRAKİ BÖLÜM',
+                  label: nextNum == LevelBlueprints.totalLevels
+                      ? 'FİNAL BOSS\'A GİT!'
+                      : 'SONRAKİ BÖLÜM',
                   icon: Icons.arrow_forward_rounded,
-                  tone: nextNum == 5 ? ClashButtonTone.red : ClashButtonTone.green,
+                  tone: nextNum == LevelBlueprints.totalLevels
+                      ? ClashButtonTone.red
+                      : ClashButtonTone.green,
                   onPressed: widget.vm.goToNextLevel,
                 ),
               ],

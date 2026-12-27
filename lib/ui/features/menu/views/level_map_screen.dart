@@ -5,7 +5,7 @@ import '../../../../domain/models/level_config.dart';
 import '../../../core/clash_widgets.dart';
 import '../view_models/app_flow_vm.dart';
 
-/// Clash Royale-style Campaign World Map displaying all 5 distinct levels.
+/// Kaydırılabilir 8 bölümlük Clash Royale Kraliyet Macera Haritası.
 class LevelMapScreen extends StatelessWidget {
   const LevelMapScreen({super.key, required this.vm});
 
@@ -27,10 +27,10 @@ class LevelMapScreen extends StatelessWidget {
             listenable: Listenable.merge([vm, vm.progress]),
             builder: (context, _) {
               return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 child: Column(
                   children: [
-                    // Top Map Header
+                    // Üst Harita Başlığı
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -57,8 +57,8 @@ class LevelMapScreen extends StatelessWidget {
                                 const AyYildizBadge(size: 30),
                                 const SizedBox(width: 8),
                                 const ClashText(
-                                  'KRALİYET MACERA HARİTASI',
-                                  fontSize: 20,
+                                  'KRALİYET MACERA HARİTASI (8 BÖLÜM)',
+                                  fontSize: 19,
                                   color: Color(0xFFFFE45E),
                                 ),
                               ],
@@ -69,7 +69,6 @@ class LevelMapScreen extends StatelessWidget {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            // Total Crowns pill
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 10,
@@ -92,14 +91,15 @@ class LevelMapScreen extends StatelessWidget {
                                   ),
                                   const SizedBox(width: 4),
                                   ClashText(
-                                    '${vm.progress.totalCrowns} / 15',
+                                    '${vm.progress.totalCrowns} / ${vm.progress.maxPossibleCrowns}',
                                     fontSize: 13,
                                     strokeWidth: 2.6,
                                   ),
                                 ],
                               ),
                             ),
-                            if (vm.progress.highestUnlockedLevel < 5) ...[
+                            if (vm.progress.highestUnlockedLevel <
+                                LevelBlueprints.totalLevels) ...[
                               const SizedBox(width: 8),
                               ClashButton(
                                 label: 'TÜMÜNÜ AÇ',
@@ -118,33 +118,35 @@ class LevelMapScreen extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
 
-                    // 5 Distinct Chapter Cards in a responsive horizontal row
+                    // 8 Farklı Bölüm Kartı (Yatay Kaydırılabilir!)
                     Expanded(
-                      child: Row(
-                        children: [
-                          for (final cfg in LevelBlueprints.all)
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 5),
-                                child: _LevelNodeCard(
-                                  config: cfg,
-                                  unlocked: vm.progress.isUnlocked(cfg.number),
-                                  crowns: vm.progress.crownsFor(cfg.number),
-                                  onTap: () => vm.startLevel(cfg.number),
-                                ),
-                              ),
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        physics: const BouncingScrollPhysics(),
+                        itemCount: LevelBlueprints.all.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 10),
+                        itemBuilder: (context, index) {
+                          final cfg = LevelBlueprints.all[index];
+                          return SizedBox(
+                            width: 172,
+                            child: _LevelNodeCard(
+                              config: cfg,
+                              unlocked: vm.progress.isUnlocked(cfg.number),
+                              crowns: vm.progress.crownsFor(cfg.number),
+                              onTap: () => vm.startLevel(cfg.number),
                             ),
-                        ],
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     const Text(
-                      'Her bölüm farklı bir zorluk içerir! Kedi Boss sadece 5. Final Bölümünde ortaya çıkar.',
+                      '◀ Sağa kaydır! 7 benzersiz diyar ve 8. Final Bölümünde Kedi Boss seni bekliyor ▶',
                       style: TextStyle(
                         color: Color(0xFFBFDBFE),
-                        fontSize: 12.5,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -177,6 +179,9 @@ class _LevelNodeCard extends StatelessWidget {
         LevelBiome.ice => Icons.ac_unit_rounded,
         LevelBiome.lava => Icons.local_fire_department_rounded,
         LevelBiome.storm => Icons.bolt_rounded,
+        LevelBiome.mushroomForest => Icons.forest_rounded,
+        LevelBiome.desertPyramid => Icons.wb_sunny_rounded,
+        LevelBiome.shadowDungeon => Icons.castle_rounded,
         LevelBiome.bossCastle => Icons.pets_rounded,
       };
 
@@ -194,7 +199,7 @@ class _LevelNodeCard extends StatelessWidget {
           backgroundColor: isBoss
               ? const Color(0xFF581C3A)
               : const Color(0xFF1E3568),
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxHeight < 235;
@@ -202,25 +207,28 @@ class _LevelNodeCard extends StatelessWidget {
               return Column(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  // Chapter number badge
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: config.accentColor,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF1A102B), width: 1.8),
+                        border: Border.all(
+                          color: const Color(0xFF1A102B),
+                          width: 1.8,
+                        ),
                       ),
                       child: ClashText(
-                        isBoss ? 'FİNAL BOSS' : 'BÖLÜM ${config.number}',
+                        isBoss ? '8 • FİNAL BOSS' : 'BÖLÜM ${config.number}',
                         fontSize: compact ? 10 : 11,
                         strokeWidth: 2.3,
                       ),
                     ),
                   ),
-
-                  // Biome Emblem (keeps Calico Cat mystery icon until Level 5 is unlocked!)
                   Container(
                     width: avatarSize,
                     height: avatarSize,
@@ -239,16 +247,22 @@ class _LevelNodeCard extends StatelessWidget {
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: !unlocked
-                        ? Icon(Icons.lock_rounded, color: Colors.white70, size: avatarSize * 0.5)
+                        ? Icon(
+                            Icons.lock_rounded,
+                            color: Colors.white70,
+                            size: avatarSize * 0.5,
+                          )
                         : (isBoss
                             ? Image.asset(
                                 'assets/images/calico_avatar.png',
                                 fit: BoxFit.cover,
                               )
-                            : Icon(_biomeIcon, color: Colors.white, size: avatarSize * 0.52)),
+                            : Icon(
+                                _biomeIcon,
+                                color: Colors.white,
+                                size: avatarSize * 0.52,
+                              )),
                   ),
-
-                  // Level Title & Distinct Challenge Tag
                   Flexible(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -263,7 +277,7 @@ class _LevelNodeCard extends StatelessWidget {
                         if (!compact) const SizedBox(height: 3),
                         Text(
                           isBoss && !unlocked
-                              ? '4 bölümü geç ve aç!'
+                              ? '7 bölümü geç ve aç!'
                               : config.challengeTag,
                           textAlign: TextAlign.center,
                           maxLines: compact ? 1 : 2,
@@ -280,8 +294,6 @@ class _LevelNodeCard extends StatelessWidget {
                       ],
                     ),
                   ),
-
-                  // Crowns + Play pill
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [

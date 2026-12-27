@@ -8,7 +8,9 @@ import '../../../../domain/models/game_entities.dart';
 import '../../../../domain/models/level_config.dart';
 import '../view_models/game_engine.dart';
 
-/// Renders the entire 960x540 Clash Royale-style cartoon world at 60fps.
+/// Gelişmiş 60 FPS Clash Royale tarzı 2D grafik motoru:
+/// 8 çok katmanlı parallax biyom, 3D gölgeli çizimler, meşale ışığı karanlığı,
+/// hazine sandıkları, Ay-Yıldız kontrol bayrakları ve güç efektleri.
 class GameCanvasPainter extends CustomPainter {
   GameCanvasPainter({
     required this.engine,
@@ -22,7 +24,6 @@ class GameCanvasPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Scale virtual 960x540 viewport to cover cleanly while preserving aspect
     final scaleX = size.width / LevelBlueprints.viewportWidth;
     final scaleY = size.height / LevelBlueprints.viewportHeight;
     final scale = max(scaleX, scaleY);
@@ -39,22 +40,27 @@ class GameCanvasPainter extends CustomPainter {
       LevelBlueprints.viewportHeight,
     ));
 
-    // Screen shake offset
+    // Ekran sarsıntısı (vuruş & boss zıplaması)
     if (engine.shakeTimer > 0) {
-      final sx = sin(engine.worldTime * 55) * engine.shakeIntensity * (engine.shakeTimer * 4).clamp(0.0, 1.0);
-      final sy = cos(engine.worldTime * 48) * engine.shakeIntensity * (engine.shakeTimer * 4).clamp(0.0, 1.0);
-      canvas.translate(sx, sy);
+      final amp = engine.shakeIntensity * (engine.shakeTimer * 4).clamp(0.0, 1.0);
+      canvas.translate(
+        sin(engine.worldTime * 55) * amp,
+        cos(engine.worldTime * 48) * amp,
+      );
     }
 
-    // 1. Parallax Sky & Biome Scenery
+    // 1. Çok Katmanlı Parallax Arka Planlar
     _drawBackground(canvas);
 
-    // 2. World-space camera layer
+    // 2. Dünya Koordinat Katmanı
     canvas.save();
     canvas.translate(-engine.cameraX, 0);
 
     _drawBottomPitDecoration(canvas);
+    _drawWallTorches(canvas);
     _drawPlatforms(canvas);
+    _drawCheckpoints(canvas);
+    _drawChests(canvas);
     _drawGoalGate(canvas);
     _drawHazards(canvas);
     _drawCollectibles(canvas);
@@ -68,14 +74,19 @@ class GameCanvasPainter extends CustomPainter {
 
     canvas.restore();
 
-    // 3. Screen-space Wind Indicator (Level 4 & Level 5 Purr Gust)
+    // 3. Zindan Dinamik Meşale Işığı Karanlık Katmanı (Bölüm 7!)
+    if (engine.level.hasDarkness) {
+      _drawDungeonDarkness(canvas);
+    }
+
+    // 4. Rüzgar Göstergesi (Bölüm 4 & Final Boss Mırlama Rüzgarı)
     _drawWindOverlay(canvas);
 
     canvas.restore();
   }
 
   // -------------------------------------------------------------------------
-  // BACKGROUNDS (5 DISTINCT BIOMES IN CLASH ROYALE COLORFUL CARTOON STYLE)
+  // 8 ÇOK KATMANLI PARALLAX BİYOM ARKA PLANI
   // -------------------------------------------------------------------------
   void _drawBackground(Canvas canvas) {
     const rect = Rect.fromLTWH(
@@ -95,32 +106,22 @@ class GameCanvasPainter extends CustomPainter {
             ..shader = const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFF38BDF8), Color(0xFF93E5FF), Color(0xFFDCFCE7)],
+              colors: [Color(0xFF0EA5E9), Color(0xFF7DD3FC), Color(0xFFDCFCE7)],
             ).createShader(rect),
         );
-        // Bright sunny orb
-        canvas.drawCircle(
-          const Offset(820, 86),
-          46,
-          Paint()..color = const Color(0xFFFFF59D).withValues(alpha: 0.4),
-        );
-        canvas.drawCircle(
-          const Offset(820, 86),
-          32,
-          Paint()..color = const Color(0xFFFFD54F),
-        );
-        // Puffy Clash Royale clouds
+        // Parlayan güneş + yumuşak güneş ışınları (god-rays)
+        _drawSunWithRays(canvas, const Offset(825, 86), 34, const Color(0xFFFFE45E), t);
         for (int i = 0; i < 6; i++) {
-          final cx = ((i * 220.0 - cam * 0.14 + t * 10) % 1140) - 90;
-          final cy = 62.0 + (i % 3) * 34;
+          final cx = ((i * 220.0 - cam * 0.12 + t * 10) % 1160) - 90;
+          final cy = 58.0 + (i % 3) * 34;
           _drawCloud(canvas, cx, cy, 1.0 - (i % 2) * 0.18, Colors.white);
         }
-        // Rolling emerald cartoon hills
+        // Uzak mavi dağ siluetleri
+        _drawHills(canvas, cam * 0.14, 330, const Color(0xFF38BDF8).withValues(alpha: 0.45), 55);
         _drawHills(canvas, cam * 0.25, 365, const Color(0xFF4ADE80), 42);
-        _drawHills(canvas, cam * 0.42, 405, const Color(0xFF22C55E), 32);
-        // Distant Clash Royale Castle Towers with Turkish banners
-        for (int i = 0; i < 3; i++) {
-          final tx = 240.0 + i * 440.0 - cam * 0.32;
+        _drawHills(canvas, cam * 0.42, 405, const Color(0xFF22C55E), 30);
+        for (int i = 0; i < 4; i++) {
+          final tx = 220.0 + i * 380.0 - (cam * 0.30 % 1520);
           _drawBgTower(canvas, tx, 275, withTurkishBanner: true);
         }
         break;
@@ -132,18 +133,29 @@ class GameCanvasPainter extends CustomPainter {
             ..shader = const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFF0284C7), Color(0xFF7DD3FC), Color(0xFFE0F2FE)],
+              colors: [Color(0xFF0369A1), Color(0xFF38BDF8), Color(0xFFE0F2FE)],
             ).createShader(rect),
         );
-        // Snowy mountains
-        _drawMountains(canvas, cam * 0.2, const Color(0xFF38BDF8), const Color(0xFFF0F9FF));
-        _drawMountains(canvas, cam * 0.35 + 140, const Color(0xFF0EA5E9), const Color(0xFFFFFFFF));
-        // Drifting snowflakes
-        final snowPaint = Paint()..color = Colors.white.withValues(alpha: 0.85);
-        for (int i = 0; i < 34; i++) {
+        // Yumuşak kuzey ışıkları şeridi
+        final aurora = Path()
+          ..moveTo(0, 115)
+          ..quadraticBezierTo(300, 55 + sin(t) * 18, 620, 110)
+          ..quadraticBezierTo(800, 145 - sin(t) * 16, 960, 85)
+          ..lineTo(960, 165)
+          ..quadraticBezierTo(620, 195, 0, 175)
+          ..close();
+        canvas.drawPath(
+          aurora,
+          Paint()..color = const Color(0xFF67E8F9).withValues(alpha: 0.24),
+        );
+        _drawMountains(canvas, cam * 0.18, const Color(0xFF0284C7), const Color(0xFFF0F9FF));
+        _drawMountains(canvas, cam * 0.34 + 140, const Color(0xFF0EA5E9), Colors.white);
+        // Kar taneleri
+        final snowPaint = Paint()..color = Colors.white.withValues(alpha: 0.88);
+        for (int i = 0; i < 42; i++) {
           final sx = ((i * 73.0 + t * (22 + (i % 5) * 6) - cam * 0.25) % 980);
           final sy = ((i * 47.0 + t * (45 + (i % 4) * 10)) % 540);
-          canvas.drawCircle(Offset(sx, sy), 2.2 + (i % 3), snowPaint);
+          canvas.drawCircle(Offset(sx, sy), 2.0 + (i % 3), snowPaint);
         }
         break;
 
@@ -154,33 +166,37 @@ class GameCanvasPainter extends CustomPainter {
             ..shader = const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFF2B0B1E), Color(0xFF7F1D1D), Color(0xFFEA580C)],
+              colors: [Color(0xFF1F0817), Color(0xFF7F1D1D), Color(0xFFEA580C)],
             ).createShader(rect),
         );
-        // Volcanic cave pillars in parallax
-        final pillarPaint = Paint()..color = const Color(0xFF3F1320);
+        final pillarPaint = Paint()..color = const Color(0xFF3B111E);
         for (int i = 0; i < 6; i++) {
-          final px = ((i * 230.0 - cam * 0.3) % 1200) - 80;
+          final px = ((i * 230.0 - (cam * 0.28 % 1380)) + 1380) % 1380 - 120;
           canvas.drawRRect(
-            RRect.fromRectAndRadius(Rect.fromLTWH(px, 0, 74, 460), const Radius.circular(18)),
+            RRect.fromRectAndRadius(Rect.fromLTWH(px, 0, 78, 470), const Radius.circular(18)),
             pillarPaint,
           );
-          // Glowing magma waterfall strip inside alternate pillars
           if (i.isEven) {
+            // Parlayan lav şelalesi
+            final wfRect = Rect.fromLTWH(px + 28, 70, 22, 400);
             canvas.drawRect(
-              Rect.fromLTWH(px + 28, 90, 18, 370),
-              Paint()..color = const Color(0xFFFB923C).withValues(alpha: 0.55),
+              wfRect,
+              Paint()
+                ..shader = const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFFEF08A), Color(0xFFF97316), Color(0xFFDC2626)],
+                ).createShader(wfRect),
             );
           }
         }
-        // Rising embers
-        for (int i = 0; i < 24; i++) {
-          final ex = (i * 89.0 - cam * 0.2 + sin(t * 2 + i) * 18) % 960;
+        for (int i = 0; i < 28; i++) {
+          final ex = ((i * 89.0 - cam * 0.2 + sin(t * 2 + i) * 18) % 960 + 960) % 960;
           final ey = 540 - ((i * 53.0 + t * (55 + (i % 4) * 14)) % 540);
           canvas.drawCircle(
             Offset(ex, ey),
-            2.5 + (i % 3),
-            Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.78),
+            2.2 + (i % 3),
+            Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.8),
           );
         }
         break;
@@ -192,14 +208,26 @@ class GameCanvasPainter extends CustomPainter {
             ..shader = const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0xFF1E1B4B), Color(0xFF4338CA), Color(0xFF6366F1)],
+              colors: [Color(0xFF17153B), Color(0xFF3730A3), Color(0xFF6366F1)],
             ).createShader(rect),
         );
-        // Periodic cartoon lightning glow
         if (sin(t * 3.1) > 0.94) {
           canvas.drawRect(
             rect,
-            Paint()..color = const Color(0xFFE0E7FF).withValues(alpha: 0.22),
+            Paint()..color = const Color(0xFFE0E7FF).withValues(alpha: 0.24),
+          );
+          // Uzakta şimşek çizgisi
+          final bolt = Path()
+            ..moveTo(640, 0)
+            ..lineTo(615, 95)
+            ..lineTo(648, 120)
+            ..lineTo(610, 235);
+          canvas.drawPath(
+            bolt,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 4
+              ..color = const Color(0xFFE0F2FE),
           );
         }
         for (int i = 0; i < 6; i++) {
@@ -208,13 +236,159 @@ class GameCanvasPainter extends CustomPainter {
           _drawCloud(canvas, cx, cy, 1.15, const Color(0xFF312E81));
         }
         for (int i = 0; i < 3; i++) {
-          final tx = 180.0 + i * 420.0 - cam * 0.28;
+          final tx = 180.0 + i * 420.0 - (cam * 0.28 % 1260);
           _drawBgTower(canvas, tx, 250, withTurkishBanner: false);
         }
         break;
 
+      case LevelBiome.mushroomForest:
+        // Büyülü Mantar Ormanı — Alacakaranlık mor-zümrüt gökyüzü + dev mantarlar + ateş böcekleri!
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF1E103C), Color(0xFF4C1D95), Color(0xFF065F46)],
+            ).createShader(rect),
+        );
+        // Parlayan ay
+        canvas.drawCircle(
+          const Offset(780, 96),
+          54,
+          Paint()..color = const Color(0xFFF5D0FE).withValues(alpha: 0.2),
+        );
+        canvas.drawCircle(
+          const Offset(780, 96),
+          32,
+          Paint()..color = const Color(0xFFFAE8FF),
+        );
+        // Uzak büyülü orman tepeleri
+        _drawHills(canvas, cam * 0.2, 345, const Color(0xFF3B0764).withValues(alpha: 0.7), 48);
+        _drawHills(canvas, cam * 0.35, 392, const Color(0xFF064E3B), 34);
+        // Arka planda dev ışıklı benekli mantarlar
+        for (int i = 0; i < 6; i++) {
+          final mx = ((i * 240.0 - (cam * 0.32 % 1440)) + 1440) % 1440 - 80;
+          final mh = 95.0 + (i % 3) * 32;
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromLTWH(mx - 12, 448 - mh, 24, mh), const Radius.circular(10)),
+            Paint()..color = const Color(0xFFDDD6FE).withValues(alpha: 0.5),
+          );
+          canvas.drawArc(
+            Rect.fromCenter(center: Offset(mx, 448 - mh + 6), width: 88, height: 54),
+            pi,
+            pi,
+            true,
+            Paint()..color = i.isEven ? const Color(0xFFC026D3) : const Color(0xFF7C3AED),
+          );
+          canvas.drawCircle(Offset(mx - 16, 448 - mh - 10), 6, Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.75));
+          canvas.drawCircle(Offset(mx + 14, 448 - mh - 14), 5, Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.75));
+        }
+        // Süzülen büyülü ateş böcekleri
+        for (int i = 0; i < 26; i++) {
+          final fx = ((i * 97.0 - cam * 0.24 + sin(t * 1.4 + i) * 28) % 960 + 960) % 960;
+          final fy = 95.0 + (i * 41.0 % 320) + cos(t * 2.1 + i) * 16;
+          final glow = 0.45 + 0.55 * sin(t * 4 + i).abs();
+          canvas.drawCircle(
+            Offset(fx, fy),
+            6,
+            Paint()..color = const Color(0xFFFDE047).withValues(alpha: glow * 0.35),
+          );
+          canvas.drawCircle(
+            Offset(fx, fy),
+            2.4,
+            Paint()..color = const Color(0xFFFEF08A).withValues(alpha: glow),
+          );
+        }
+        break;
+
+      case LevelBiome.desertPyramid:
+        // Kum Fırtınası Piramidi — Altın çöl gökyüzü, dev piramitler, kum tepeleri!
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF0284C7), Color(0xFFFBBF24), Color(0xFFF59E0B)],
+            ).createShader(rect),
+        );
+        _drawSunWithRays(canvas, const Offset(800, 92), 38, const Color(0xFFFEF08A), t);
+        // Parallax Dev Piramitler
+        for (int i = 0; i < 5; i++) {
+          final px = ((i * 290.0 - (cam * 0.18 % 1450)) + 1450) % 1450 - 140;
+          final topY = 185.0 + (i % 2) * 55;
+          final leftFace = Path()
+            ..moveTo(px, 455)
+            ..lineTo(px + 135, topY)
+            ..lineTo(px + 165, 455)
+            ..close();
+          final rightFace = Path()
+            ..moveTo(px + 135, topY)
+            ..lineTo(px + 275, 455)
+            ..lineTo(px + 165, 455)
+            ..close();
+          canvas.drawPath(leftFace, Paint()..color = const Color(0xFFF59E0B));
+          canvas.drawPath(rightFace, Paint()..color = const Color(0xFFB45309));
+        }
+        // Altın kum tepeleri
+        _drawHills(canvas, cam * 0.32, 385, const Color(0xFFFCD34D), 28);
+        _drawHills(canvas, cam * 0.48, 418, const Color(0xFFD97706), 22);
+        // Uçuşan ince çöl kumları
+        for (int i = 0; i < 20; i++) {
+          final dx = ((i * 113.0 - t * 140 - cam * 0.3) % 960 + 960) % 960;
+          final dy = 140.0 + (i * 39.0 % 300);
+          canvas.drawCircle(
+            Offset(dx, dy),
+            2.2,
+            Paint()..color = const Color(0xFFFEF3C7).withValues(alpha: 0.6),
+          );
+        }
+        break;
+
+      case LevelBiome.shadowDungeon:
+        // Karanlık Kale Zindanı — Taş kemerler, zincirler ve derin gölge duvarları!
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xFF0B1020), Color(0xFF1E293B), Color(0xFF334155)],
+            ).createShader(rect),
+        );
+        // Taş kemerli sütunlar
+        for (int i = 0; i < 6; i++) {
+          final ax = ((i * 240.0 - (cam * 0.35 % 1440)) + 1440) % 1440 - 100;
+          canvas.drawRect(
+            Rect.fromLTWH(ax, 0, 44, 460),
+            Paint()..color = const Color(0xFF0F172A),
+          );
+          final archRect = Rect.fromLTWH(ax + 44, 52, 196, 170);
+          canvas.drawArc(
+            archRect,
+            pi,
+            pi,
+            false,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 18
+              ..color = const Color(0xFF0F172A),
+          );
+          // Parmaklıklı zindan penceresi
+          canvas.drawRRect(
+            RRect.fromRectAndCorners(
+              Rect.fromLTWH(ax + 114, 115, 56, 74),
+              topLeft: const Radius.circular(28),
+              topRight: const Radius.circular(28),
+            ),
+            Paint()..color = const Color(0xFF1E1B4B),
+          );
+        }
+        break;
+
       case LevelBiome.bossCastle:
-        // Grand Royal Throne Room for Final Boss Kral Kaliko!
+        // Kraliyet Taht Salonu — Vitray pencereler + diyagonal ışık hüzmeleri + Türk flamaları!
         canvas.drawRect(
           rect,
           Paint()
@@ -224,7 +398,6 @@ class GameCanvasPainter extends CustomPainter {
               colors: [Color(0xFF3B1347), Color(0xFF5B1B4C), Color(0xFF7C2D3B)],
             ).createShader(rect),
         );
-        // Grand arched stained glass windows
         for (final wx in [145.0, 415.0, 685.0]) {
           final winRect = Rect.fromLTWH(wx, 64, 120, 220);
           canvas.drawRRect(
@@ -240,6 +413,17 @@ class GameCanvasPainter extends CustomPainter {
                 colors: [Color(0xFF38BDF8), Color(0xFFF472B6), Color(0xFFFDE047)],
               ).createShader(winRect),
           );
+          // Vitraydan salona süzülen yumuşak ışık hüzmesi
+          final beam = Path()
+            ..moveTo(wx + 12, 284)
+            ..lineTo(wx + 108, 284)
+            ..lineTo(wx + 165, 448)
+            ..lineTo(wx - 20, 448)
+            ..close();
+          canvas.drawPath(
+            beam,
+            Paint()..color = const Color(0xFFFDE68A).withValues(alpha: 0.08),
+          );
           canvas.drawRRect(
             RRect.fromRectAndCorners(
               winRect,
@@ -252,7 +436,6 @@ class GameCanvasPainter extends CustomPainter {
               ..color = const Color(0xFF2E1038),
           );
         }
-        // Marble columns + Crimson Turkish Ay-Yıldız Banners!
         for (final bx in [54.0, 304.0, 574.0, 912.0]) {
           canvas.drawRect(
             Rect.fromLTWH(bx - 16, 0, 32, 450),
@@ -260,7 +443,6 @@ class GameCanvasPainter extends CustomPainter {
           );
           _drawTurkishBanner(canvas, bx, 96, 32, 92);
         }
-        // Royal red plush carpet along throne floor
         canvas.drawRect(
           const Rect.fromLTWH(0, LevelBlueprints.groundY - 4, 960, 14),
           Paint()..color = const Color(0xFFDC2626),
@@ -271,6 +453,120 @@ class GameCanvasPainter extends CustomPainter {
         );
         break;
     }
+  }
+
+  void _drawSunWithRays(Canvas canvas, Offset center, double r, Color color, double t) {
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(t * 0.18);
+    final rayPaint = Paint()..color = color.withValues(alpha: 0.16);
+    for (int i = 0; i < 8; i++) {
+      final a = i * pi / 4;
+      final ray = Path()
+        ..moveTo(0, 0)
+        ..lineTo(cos(a - 0.14) * 125, sin(a - 0.14) * 125)
+        ..lineTo(cos(a + 0.14) * 125, sin(a + 0.14) * 125)
+        ..close();
+      canvas.drawPath(ray, rayPaint);
+    }
+    canvas.restore();
+    canvas.drawCircle(center, r * 1.45, Paint()..color = color.withValues(alpha: 0.32));
+    canvas.drawCircle(center, r, Paint()..color = color);
+  }
+
+  void _drawWallTorches(Canvas canvas) {
+    for (final pos in engine.level.torchPositions) {
+      if (pos.dx < engine.cameraX - 80 ||
+          pos.dx > engine.cameraX + LevelBlueprints.viewportWidth + 80) {
+        continue;
+      }
+      final flicker = sin(engine.worldTime * 16 + pos.dx) * 3;
+      // Sıcak radyal ışık halesi
+      canvas.drawCircle(
+        Offset(pos.dx, pos.dy - 14),
+        46 + flicker * 1.6,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [
+              const Color(0xFFFDE047).withValues(alpha: 0.36),
+              const Color(0xFFF97316).withValues(alpha: 0.12),
+              Colors.transparent,
+            ],
+          ).createShader(Rect.fromCircle(center: Offset(pos.dx, pos.dy - 14), radius: 52)),
+      );
+      // Ahşap meşale sapı
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(pos.dx - 4, pos.dy - 4, 8, 28), const Radius.circular(3)),
+        Paint()..color = const Color(0xFF78350F),
+      );
+      // Hareketli alev
+      final flame = Path()
+        ..moveTo(pos.dx - 8, pos.dy - 4)
+        ..quadraticBezierTo(pos.dx - 10, pos.dy - 20, pos.dx + flicker * 0.4, pos.dy - 28 - flicker.abs())
+        ..quadraticBezierTo(pos.dx + 10, pos.dy - 20, pos.dx + 8, pos.dy - 4)
+        ..close();
+      canvas.drawPath(flame, Paint()..color = const Color(0xFFF97316));
+      canvas.drawCircle(Offset(pos.dx, pos.dy - 11), 4.5, Paint()..color = const Color(0xFFFEF08A));
+    }
+  }
+
+  /// Bölüm 7 Karanlık Zindan dinamik meşale ışığı karanlık maskesi!
+  void _drawDungeonDarkness(Canvas canvas) {
+    const fullRect = Rect.fromLTWH(
+      0,
+      0,
+      LevelBlueprints.viewportWidth,
+      LevelBlueprints.viewportHeight,
+    );
+    canvas.saveLayer(fullRect, Paint());
+    // Hafif koyu zindan gölgesi (ekran tamamen kararmadan gizemli atmosfer!)
+    canvas.drawRect(
+      fullRect,
+      Paint()..color = const Color(0xFF050816).withValues(alpha: 0.62),
+    );
+
+    void punchLight(Offset screenPos, double radius) {
+      canvas.drawCircle(
+        screenPos,
+        radius,
+        Paint()
+          ..blendMode = BlendMode.dstOut
+          ..shader = RadialGradient(
+            colors: const [Colors.white, Color(0x99FFFFFF), Colors.transparent],
+            stops: const [0.0, 0.55, 1.0],
+          ).createShader(Rect.fromCircle(center: screenPos, radius: radius)),
+      );
+    }
+
+    // Şövalye Yağız'ın çevresindeki sıcak kahraman ışığı
+    punchLight(
+      Offset(
+        engine.player.x + PlayerState.width / 2 - engine.cameraX,
+        engine.player.y + PlayerState.height / 2,
+      ),
+      engine.player.hasFireSword ? 230 : 185,
+    );
+
+    // Duvar meşalelerinin ışık havuzları
+    for (final tPos in engine.level.torchPositions) {
+      final sx = tPos.dx - engine.cameraX;
+      if (sx < -160 || sx > LevelBlueprints.viewportWidth + 160) continue;
+      punchLight(Offset(sx, tPos.dy - 12), 145 + sin(engine.worldTime * 12 + sx) * 8);
+    }
+
+    // Açılmamış sandıklar ve ateş kılıcı dalgaları da parlar!
+    for (final ch in engine.chests) {
+      if (!ch.opened) {
+        punchLight(Offset(ch.def.x - engine.cameraX, ch.def.y - 20), 90);
+      }
+    }
+    for (final pr in engine.projectiles) {
+      if (pr.kind == ProjectileKind.swordWave) {
+        punchLight(Offset(pr.x - engine.cameraX, pr.y), 95);
+      }
+    }
+
+    canvas.restore();
   }
 
   void _drawCloud(Canvas canvas, double x, double y, double scale, Color color) {
@@ -322,15 +618,20 @@ class GameCanvasPainter extends CustomPainter {
 
   void _drawBgTower(Canvas canvas, double x, double y, {required bool withTurkishBanner}) {
     final body = Rect.fromLTWH(x, y, 64, 185);
-    canvas.drawRect(body, Paint()..color = const Color(0xFFD6CFC7));
+    canvas.drawRect(
+      body,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFE7E5E4), Color(0xFFA8A29E)],
+        ).createShader(body),
+    );
     canvas.drawRect(
       body,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3
-        ..color = const Color(0xFF6B5B53),
+        ..color = const Color(0xFF57534E),
     );
-    // Pointed royal blue roof
     final roof = Path()
       ..moveTo(x - 10, y)
       ..lineTo(x + 32, y - 54)
@@ -350,12 +651,13 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   void _drawTurkishBanner(Canvas canvas, double cx, double topY, double w, double h) {
+    final wave = sin(engine.worldTime * 3.5 + cx * 0.03) * 3.2;
     final path = Path()
       ..moveTo(cx - w / 2, topY)
       ..lineTo(cx + w / 2, topY)
-      ..lineTo(cx + w / 2, topY + h - 10)
-      ..lineTo(cx, topY + h)
-      ..lineTo(cx - w / 2, topY + h - 10)
+      ..lineTo(cx + w / 2 + wave * 0.5, topY + h - 10)
+      ..lineTo(cx + wave, topY + h)
+      ..lineTo(cx - w / 2 + wave * 0.5, topY + h - 10)
       ..close();
     canvas.drawPath(path, Paint()..color = const Color(0xFFDC2626));
     canvas.drawPath(
@@ -365,22 +667,22 @@ class GameCanvasPainter extends CustomPainter {
         ..strokeWidth = 2.4
         ..color = const Color(0xFFFFCA3A),
     );
-    // Mini white crescent & dot star
     final cy = topY + h * 0.42;
     final cr = w * 0.26;
     final crescent = Path.combine(
       PathOperation.difference,
-      Path()..addOval(Rect.fromCircle(center: Offset(cx - 2, cy), radius: cr)),
-      Path()..addOval(Rect.fromCircle(center: Offset(cx + 1.5, cy), radius: cr * 0.78)),
+      Path()..addOval(Rect.fromCircle(center: Offset(cx - 2 + wave * 0.2, cy), radius: cr)),
+      Path()..addOval(Rect.fromCircle(center: Offset(cx + 1.5 + wave * 0.2, cy), radius: cr * 0.78)),
     );
     canvas.drawPath(crescent, Paint()..color = Colors.white);
-    canvas.drawCircle(Offset(cx + cr * 0.85, cy), cr * 0.28, Paint()..color = Colors.white);
+    canvas.drawCircle(Offset(cx + cr * 0.85 + wave * 0.2, cy), cr * 0.28, Paint()..color = Colors.white);
   }
 
   void _drawBottomPitDecoration(Canvas canvas) {
+    final w = engine.level.worldWidth;
+    final t = engine.worldTime;
     if (engine.level.biome == LevelBiome.lava) {
-      // Glowing magma floor along bottom of Level 3
-      final lavaRect = Rect.fromLTWH(0, 502, engine.level.worldWidth, 50);
+      final lavaRect = Rect.fromLTWH(0, 502, w, 50);
       canvas.drawRect(
         lavaRect,
         Paint()
@@ -390,84 +692,180 @@ class GameCanvasPainter extends CustomPainter {
             colors: [Color(0xFFFDE047), Color(0xFFF97316), Color(0xFFDC2626)],
           ).createShader(lavaRect),
       );
+      // Dalgalanan lav yüzeyi
+      for (double x = (engine.cameraX - 40).clamp(0, w);
+          x < min(w, engine.cameraX + 1000);
+          x += 60) {
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(x, 504 + sin(t * 5 + x * 0.05) * 3), width: 32, height: 8),
+          Paint()..color = const Color(0xFFFEF08A),
+        );
+      }
     } else if (engine.level.biome == LevelBiome.meadow) {
-      // Sparkling royal moat water at bottom of Level 1
       canvas.drawRect(
-        Rect.fromLTWH(0, 512, engine.level.worldWidth, 40),
-        Paint()..color = const Color(0xFF0EA5E9).withValues(alpha: 0.75),
+        Rect.fromLTWH(0, 512, w, 40),
+        Paint()..color = const Color(0xFF0284C7).withValues(alpha: 0.78),
       );
+      for (double x = (engine.cameraX - 40).clamp(0, w);
+          x < min(w, engine.cameraX + 1000);
+          x += 75) {
+        canvas.drawLine(
+          Offset(x, 518 + sin(t * 4 + x * 0.04) * 2),
+          Offset(x + 32, 518 + sin(t * 4 + x * 0.04) * 2),
+          Paint()
+            ..color = const Color(0xFFBAE6FD).withValues(alpha: 0.7)
+            ..strokeWidth = 3
+            ..strokeCap = StrokeCap.round,
+        );
+      }
     }
   }
 
   // -------------------------------------------------------------------------
-  // PLATFORMS
+  // 3D GÖLGELİ PLATFORMLAR
   // -------------------------------------------------------------------------
   void _drawPlatforms(Canvas canvas) {
     for (final p in engine.platforms) {
       if (p.broken) continue;
+      if (p.x + p.def.w < engine.cameraX - 40 ||
+          p.x > engine.cameraX + LevelBlueprints.viewportWidth + 40) {
+        continue;
+      }
 
       final shakeX = p.triggered ? sin(engine.worldTime * 48) * 3.5 : 0.0;
-      final r = Rect.fromLTWH(p.x + shakeX, p.y, p.def.w, p.def.h);
+      final squishY = p.bounceAnim * 7.0;
+      final r = Rect.fromLTWH(p.x + shakeX, p.y + squishY, p.def.w, p.def.h - squishY * 0.4);
       final rr = RRect.fromRectAndRadius(r, const Radius.circular(12));
 
-      Color bodyColor;
-      Color topColor;
-      switch (p.def.kind) {
-        case PlatformKind.ice:
-          bodyColor = const Color(0xFF38BDF8);
-          topColor = const Color(0xFFE0F2FE);
-          break;
-        case PlatformKind.crumblingIce:
-          bodyColor = p.triggered ? const Color(0xFF7DD3FC) : const Color(0xFF60A5FA);
-          topColor = Colors.white;
-          break;
-        case PlatformKind.stoneCastle:
-          bodyColor = engine.level.biome == LevelBiome.lava
-              ? const Color(0xFF57534E)
-              : engine.level.biome == LevelBiome.bossCastle
-                  ? const Color(0xFF78350F)
-                  : const Color(0xFF64748B);
-          topColor = engine.level.biome == LevelBiome.bossCastle
-              ? const Color(0xFFF59E0B)
-              : const Color(0xFFCBD5E1);
-          break;
-        case PlatformKind.movingHorizontal:
-        case PlatformKind.movingVertical:
-          bodyColor = const Color(0xFFB45309);
-          topColor = const Color(0xFFFCD34D);
-          break;
-        case PlatformKind.solid:
-          bodyColor = engine.level.biome == LevelBiome.ice
-              ? const Color(0xFF475569)
-              : const Color(0xFF92400E);
-          topColor = engine.level.biome == LevelBiome.ice
-              ? const Color(0xFFE0F2FE)
-              : const Color(0xFF4ADE80);
-          break;
+      final (Color bodyTop, Color bodyBot, Color topCap) = switch (p.def.kind) {
+        PlatformKind.ice => (
+            const Color(0xFF38BDF8),
+            const Color(0xFF0369A1),
+            const Color(0xFFE0F2FE),
+          ),
+        PlatformKind.crumblingIce => (
+            p.triggered ? const Color(0xFFBAE6FD) : const Color(0xFF60A5FA),
+            const Color(0xFF1D4ED8),
+            Colors.white,
+          ),
+        PlatformKind.stoneCastle => switch (engine.level.biome) {
+            LevelBiome.lava => (
+                const Color(0xFF57534E),
+                const Color(0xFF292524),
+                const Color(0xFFA8A29E),
+              ),
+            LevelBiome.desertPyramid => (
+                const Color(0xFFF59E0B),
+                const Color(0xFFB45309),
+                const Color(0xFFFEF3C7),
+              ),
+            LevelBiome.bossCastle => (
+                const Color(0xFF92400E),
+                const Color(0xFF451A03),
+                const Color(0xFFFBBF24),
+              ),
+            _ => (
+                const Color(0xFF64748B),
+                const Color(0xFF334155),
+                const Color(0xFFE2E8F0),
+              ),
+          },
+        PlatformKind.movingHorizontal || PlatformKind.movingVertical => (
+            const Color(0xFFD97706),
+            const Color(0xFF78350F),
+            const Color(0xFFFDE047),
+          ),
+        PlatformKind.mushroomBounce => (
+            const Color(0xFF9333EA),
+            const Color(0xFF581C87),
+            const Color(0xFFF0ABFC),
+          ),
+        PlatformKind.quicksand => (
+            const Color(0xFFEAB308),
+            const Color(0xFFA16207),
+            const Color(0xFFFEF08A),
+          ),
+        PlatformKind.dungeonStone => (
+            const Color(0xFF475569),
+            const Color(0xFF1E293B),
+            const Color(0xFF94A3B8),
+          ),
+        PlatformKind.solid => switch (engine.level.biome) {
+            LevelBiome.ice => (
+                const Color(0xFF475569),
+                const Color(0xFF1E293B),
+                const Color(0xFFE0F2FE),
+              ),
+            LevelBiome.mushroomForest => (
+                const Color(0xFF581C87),
+                const Color(0xFF2E1065),
+                const Color(0xFF34D399),
+              ),
+            _ => (
+                const Color(0xFFB45309),
+                const Color(0xFF78350F),
+                const Color(0xFF4ADE80),
+              ),
+          },
+      };
+
+      // 3D dikey degrade gövde dolgusu
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [bodyTop, bodyBot],
+          ).createShader(r),
+      );
+
+      // Taş tuğla dokusu veya batan kum dalgaları
+      if (p.def.kind == PlatformKind.quicksand) {
+        final wavePaint = Paint()
+          ..color = const Color(0xFF92400E).withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3;
+        for (double wy = r.top + 18; wy < r.top + 52; wy += 16) {
+          final shift = sin(engine.worldTime * 3.5 + wy) * 8;
+          canvas.drawLine(Offset(r.left + 12 + shift, wy), Offset(r.right - 12 + shift, wy), wavePaint);
+        }
+      } else {
+        final brickPaint = Paint()
+          ..color = Colors.black.withValues(alpha: 0.16)
+          ..strokeWidth = 2;
+        for (double bx = r.left + 32; bx < r.right - 16; bx += 42) {
+          canvas.drawLine(Offset(bx, r.top + 14), Offset(bx, min(r.bottom, r.top + 56)), brickPaint);
+        }
       }
 
-      // Main block fill
-      canvas.drawRRect(rr, Paint()..color = bodyColor);
-
-      // Stone brick texture lines
-      final brickPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.14)
-        ..strokeWidth = 2;
-      for (double bx = r.left + 32; bx < r.right - 16; bx += 42) {
-        canvas.drawLine(Offset(bx, r.top + 14), Offset(bx, min(r.bottom, r.top + 56)), brickPaint);
-      }
-
-      // Chunky top cap (grass / ice / golden wood)
+      // Parlak üst kaplama + 3D parlama çizgisi
+      final capH = min(16.0, r.height * 0.55);
       canvas.drawRRect(
         RRect.fromRectAndCorners(
-          Rect.fromLTWH(r.left, r.top, r.width, min(16.0, r.height * 0.55)),
+          Rect.fromLTWH(r.left, r.top, r.width, capH),
           topLeft: const Radius.circular(12),
           topRight: const Radius.circular(12),
         ),
-        Paint()..color = topColor,
+        Paint()..color = topCap,
+      );
+      canvas.drawLine(
+        Offset(r.left + 10, r.top + 4),
+        Offset(r.right - 10, r.top + 4),
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.42)
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round,
       );
 
-      // Crack lines on crumbling ice
+      // Esnek mantar beyaz benekleri
+      if (p.def.kind == PlatformKind.mushroomBounce) {
+        for (double sx = r.left + 22; sx < r.right - 16; sx += 30) {
+          canvas.drawCircle(Offset(sx, r.top + 9), 5, Paint()..color = Colors.white);
+        }
+      }
+
+      // Kırılan buz çatlakları
       if (p.def.kind == PlatformKind.crumblingIce) {
         final crackPaint = Paint()
           ..color = const Color(0xFF1E3A8A)
@@ -482,7 +880,6 @@ class GameCanvasPainter extends CustomPainter {
         canvas.drawPath(path, crackPaint);
       }
 
-      // Bold Clash Royale cartoon outline
       canvas.drawRRect(
         rr,
         Paint()
@@ -494,7 +891,118 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // GOAL CASTLE GATE (LEVELS 1-4)
+  // HAZİNE SANDIKLARI (CLASH ROYALE CHESTS!) & KONTROL BAYRAKLARI
+  // -------------------------------------------------------------------------
+  void _drawChests(Canvas canvas) {
+    for (final ch in engine.chests) {
+      final cx = ch.def.x;
+      final cy = ch.def.y;
+      if (cx < engine.cameraX - 60 || cx > engine.cameraX + LevelBlueprints.viewportWidth + 60) {
+        continue;
+      }
+
+      // Kapalıyken altın parıltı halesi
+      if (!ch.opened) {
+        canvas.drawCircle(
+          Offset(cx, cy - 20),
+          32 + sin(engine.worldTime * 5) * 4,
+          Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.25),
+        );
+      }
+
+      // Ahşap gövde
+      final bodyRect = Rect.fromLTWH(cx - 22, cy - 26, 44, 26);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(bodyRect, const Radius.circular(6)),
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFFB45309), Color(0xFF78350F)],
+          ).createShader(bodyRect),
+      );
+      // Altın şeritler
+      canvas.drawRect(Rect.fromLTWH(cx - 22, cy - 26, 44, 6), Paint()..color = const Color(0xFFFFCA3A));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(bodyRect, const Radius.circular(6)),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink,
+      );
+
+      // Açılan kapak
+      final lidLift = ch.openAnim * 12;
+      final lidRect = Rect.fromLTWH(cx - 24, cy - 39 - lidLift, 48, 15);
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(
+          lidRect,
+          topLeft: const Radius.circular(10),
+          topRight: const Radius.circular(10),
+        ),
+        Paint()..color = const Color(0xFFD97706),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(
+          lidRect,
+          topLeft: const Radius.circular(10),
+          topRight: const Radius.circular(10),
+        ),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink,
+      );
+      // Altın kilit tokası
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(cx - 5, cy - 28 - lidLift * 0.4, 10, 10), const Radius.circular(3)),
+        Paint()..color = const Color(0xFFFFE45E),
+      );
+
+      if (!ch.opened) {
+        _drawText(canvas, 'SANDIK', Offset(cx, cy - 50), 10, const Color(0xFFFFE45E));
+      }
+    }
+  }
+
+  void _drawCheckpoints(Canvas canvas) {
+    for (final cp in engine.checkpoints) {
+      final cx = cp.def.x;
+      final cy = cp.def.y;
+      if (cx < engine.cameraX - 60 || cx > engine.cameraX + LevelBlueprints.viewportWidth + 60) {
+        continue;
+      }
+
+      // Bayrak direği
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(cx - 3, cy - 86, 6, 86), const Radius.circular(3)),
+        Paint()..color = const Color(0xFFE2E8F0),
+      );
+      canvas.drawCircle(Offset(cx, cy - 88), 6, Paint()..color = const Color(0xFFFFCA3A));
+
+      // Bayrak (aktif olunca kırmızı Ay-Yıldız bayrağı yukarı çıkar ve dalgalanır!)
+      final flagTop = cy - 42 - cp.raiseAnim * 40;
+      final wave = cp.activated ? sin(engine.worldTime * 6) * 4 : 0.0;
+      final flagPath = Path()
+        ..moveTo(cx + 3, flagTop)
+        ..lineTo(cx + 42, flagTop + 4 + wave)
+        ..lineTo(cx + 36, flagTop + 16 + wave * 0.5)
+        ..lineTo(cx + 42, flagTop + 28 + wave)
+        ..lineTo(cx + 3, flagTop + 28)
+        ..close();
+
+      canvas.drawPath(
+        flagPath,
+        Paint()..color = cp.activated ? const Color(0xFFDC2626) : const Color(0xFF64748B),
+      );
+      canvas.drawPath(
+        flagPath,
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 2.2..color = _ink,
+      );
+      if (cp.activated) {
+        canvas.drawCircle(Offset(cx + 18, flagTop + 14), 5, Paint()..color = Colors.white);
+        canvas.drawCircle(Offset(cx + 20, flagTop + 14), 3.8, Paint()..color = const Color(0xFFDC2626));
+        canvas.drawCircle(Offset(cx + 26, flagTop + 14), 2, Paint()..color = Colors.white);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // KALE KAPISI (BÖLÜM 1-7)
   // -------------------------------------------------------------------------
   void _drawGoalGate(Canvas canvas) {
     if (engine.level.isBossLevel) return;
@@ -502,7 +1010,6 @@ class GameCanvasPainter extends CustomPainter {
     final gy = engine.level.goalY;
     final locked = engine.level.requiresKey && !engine.hasCastleKey;
 
-    // Stone castle frame
     final frame = RRect.fromRectAndCorners(
       Rect.fromLTWH(gx - 46, gy - 126, 92, 126),
       topLeft: const Radius.circular(42),
@@ -517,7 +1024,6 @@ class GameCanvasPainter extends CustomPainter {
         ..color = _ink,
     );
 
-    // Inner portal / wooden door
     final door = RRect.fromRectAndCorners(
       Rect.fromLTWH(gx - 31, gy - 104, 62, 104),
       topLeft: const Radius.circular(30),
@@ -542,25 +1048,22 @@ class GameCanvasPainter extends CustomPainter {
         ..color = _ink,
     );
 
-    // Floating Turkish flag crown atop the goal gate
     _drawTurkishBanner(canvas, gx, gy - 165, 28, 42);
 
-    // Lock icon if Level 4 key not yet found
     if (locked) {
+      canvas.drawCircle(Offset(gx, gy - 54), 16, Paint()..color = const Color(0xFFFBBF24));
       canvas.drawCircle(
         Offset(gx, gy - 54),
         16,
-        Paint()..color = const Color(0xFFFBBF24),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink,
       );
-      canvas.drawCircle(
-        Offset(gx, gy - 54),
-        16,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3
-          ..color = _ink,
+      _drawText(
+        canvas,
+        'KİLİTLİ (${engine.keysCollected}/${engine.level.requiredKeys})',
+        Offset(gx, gy - 142),
+        12,
+        const Color(0xFFFDE047),
       );
-      _drawText(canvas, 'KİLİTLİ', Offset(gx, gy - 142), 12, const Color(0xFFFDE047));
     } else {
       final bob = sin(engine.worldTime * 5) * 5;
       _drawText(canvas, 'KAPI AÇIK!', Offset(gx, gy - 142 + bob), 12, const Color(0xFF86EFAC));
@@ -568,19 +1071,22 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // HAZARDS
+  // TUZAKLAR & ENGELLER
   // -------------------------------------------------------------------------
   void _drawHazards(Canvas canvas) {
     for (final h in engine.hazards) {
+      if (h.x + h.def.w + 180 < engine.cameraX ||
+          h.x - 180 > engine.cameraX + LevelBlueprints.viewportWidth) {
+        continue;
+      }
+
       switch (h.def.kind) {
         case HazardKind.springPad:
           final bounce = h.springAnim * 8;
-          // Spring coil base
           canvas.drawRect(
             Rect.fromLTWH(h.x + 14, h.y + 8 - bounce, h.def.w - 28, 12 + bounce),
             Paint()..color = const Color(0xFFF59E0B),
           );
-          // Bouncy cute red-and-white mushroom/royal cushion cap
           final cap = RRect.fromRectAndRadius(
             Rect.fromLTWH(h.x, h.y - bounce, h.def.w, 14),
             const Radius.circular(10),
@@ -588,13 +1094,7 @@ class GameCanvasPainter extends CustomPainter {
           canvas.drawRRect(cap, Paint()..color = const Color(0xFFEF4444));
           canvas.drawCircle(Offset(h.x + 14, h.y + 7 - bounce), 3.5, Paint()..color = Colors.white);
           canvas.drawCircle(Offset(h.x + h.def.w - 14, h.y + 7 - bounce), 3.5, Paint()..color = Colors.white);
-          canvas.drawRRect(
-            cap,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.6
-              ..color = _ink,
-          );
+          canvas.drawRRect(cap, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
           break;
 
         case HazardKind.spikes:
@@ -608,13 +1108,7 @@ class GameCanvasPainter extends CustomPainter {
               ..lineTo(sx + sw, h.y + h.def.h)
               ..close();
             canvas.drawPath(tri, Paint()..color = const Color(0xFFE2E8F0));
-            canvas.drawPath(
-              tri,
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 2.6
-                ..color = _ink,
-            );
+            canvas.drawPath(tri, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
           }
           break;
 
@@ -626,13 +1120,7 @@ class GameCanvasPainter extends CustomPainter {
             ..lineTo(h.x + h.def.w / 2 + sx, h.y + h.def.h)
             ..close();
           canvas.drawPath(path, Paint()..color = const Color(0xFFBAE6FD));
-          canvas.drawPath(
-            path,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.8
-              ..color = const Color(0xFF0369A1),
-          );
+          canvas.drawPath(path, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = const Color(0xFF0369A1));
           if (h.icicleShaking) {
             _drawText(canvas, '!', Offset(h.x + h.def.w / 2, h.y - 16), 20, const Color(0xFFFEE2E2));
           }
@@ -641,26 +1129,13 @@ class GameCanvasPainter extends CustomPainter {
         case HazardKind.lavaGeyser:
           if (h.warning) {
             final pulse = 8 + sin(engine.worldTime * 22).abs() * 8;
-            canvas.drawCircle(
-              Offset(h.x + h.def.w / 2, h.y - 12),
-              pulse,
-              Paint()..color = const Color(0xFFFDE047),
-            );
+            canvas.drawCircle(Offset(h.x + h.def.w / 2, h.y - 12), pulse, Paint()..color = const Color(0xFFFDE047));
             _drawText(canvas, '!', Offset(h.x + h.def.w / 2, h.y - 38), 18, const Color(0xFFFDE047));
           }
           if (h.active && h.activeHeight > 4) {
-            final gRect = Rect.fromLTWH(
-              h.x + 6,
-              h.y - h.activeHeight,
-              h.def.w - 12,
-              h.activeHeight,
-            );
+            final gRect = Rect.fromLTWH(h.x + 6, h.y - h.activeHeight, h.def.w - 12, h.activeHeight);
             canvas.drawRRect(
-              RRect.fromRectAndCorners(
-                gRect,
-                topLeft: const Radius.circular(18),
-                topRight: const Radius.circular(18),
-              ),
+              RRect.fromRectAndCorners(gRect, topLeft: const Radius.circular(18), topRight: const Radius.circular(18)),
               Paint()
                 ..shader = const LinearGradient(
                   begin: Alignment.topCenter,
@@ -672,25 +1147,15 @@ class GameCanvasPainter extends CustomPainter {
           break;
 
         case HazardKind.fireSpinner:
-          // Center stone hub
           canvas.drawCircle(Offset(h.x, h.y), 12, Paint()..color = const Color(0xFF44403C));
-          canvas.drawCircle(
-            Offset(h.x, h.y),
-            12,
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.5
-              ..color = _ink,
-          );
+          canvas.drawCircle(Offset(h.x, h.y), 12, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5..color = _ink);
           for (final offset in [0.0, pi]) {
             final ox = h.x + cos(h.angle + offset) * h.def.orbitRadius;
             final oy = h.y + sin(h.angle + offset) * h.def.orbitRadius;
             canvas.drawLine(
               Offset(h.x, h.y),
               Offset(ox, oy),
-              Paint()
-                ..color = const Color(0xFFF97316).withValues(alpha: 0.5)
-                ..strokeWidth = 4,
+              Paint()..color = const Color(0xFFF97316).withValues(alpha: 0.5)..strokeWidth = 4,
             );
             canvas.drawCircle(Offset(ox, oy), 15, Paint()..color = const Color(0xFFEA580C));
             canvas.drawCircle(Offset(ox, oy), 9, Paint()..color = const Color(0xFFFEF08A));
@@ -698,7 +1163,6 @@ class GameCanvasPainter extends CustomPainter {
           break;
 
         case HazardKind.electricGate:
-          // Top and bottom Tesla emitters
           for (final ey in [h.y, h.y + h.def.h - 14]) {
             canvas.drawRRect(
               RRect.fromRectAndRadius(Rect.fromLTWH(h.x - 4, ey, h.def.w + 8, 14), const Radius.circular(6)),
@@ -708,66 +1172,193 @@ class GameCanvasPainter extends CustomPainter {
           if (h.active) {
             final bolt = Path()..moveTo(h.x + h.def.w / 2, h.y + 12);
             for (double y = h.y + 24; y < h.y + h.def.h - 12; y += 16) {
-              final jitter = sin(engine.worldTime * 50 + y) * 7;
-              bolt.lineTo(h.x + h.def.w / 2 + jitter, y);
+              bolt.lineTo(h.x + h.def.w / 2 + sin(engine.worldTime * 50 + y) * 7, y);
             }
             bolt.lineTo(h.x + h.def.w / 2, h.y + h.def.h - 12);
-            canvas.drawPath(
-              bolt,
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 7
-                ..color = const Color(0xFF38BDF8).withValues(alpha: 0.55),
-            );
-            canvas.drawPath(
-              bolt,
-              Paint()
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 3.2
-                ..color = const Color(0xFFE0F2FE),
-            );
+            canvas.drawPath(bolt, Paint()..style = PaintingStyle.stroke..strokeWidth = 7..color = const Color(0xFF38BDF8).withValues(alpha: 0.55));
+            canvas.drawPath(bolt, Paint()..style = PaintingStyle.stroke..strokeWidth = 3.2..color = const Color(0xFFE0F2FE));
           } else if (h.warning) {
             canvas.drawLine(
               Offset(h.x + h.def.w / 2, h.y + 14),
               Offset(h.x + h.def.w / 2, h.y + h.def.h - 14),
-              Paint()
-                ..color = const Color(0xFFFDE047).withValues(alpha: 0.65)
-                ..strokeWidth = 2.5,
+              Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.65)..strokeWidth = 2.5,
             );
           }
+          break;
+
+        case HazardKind.poisonMist:
+          final mistRect = Rect.fromLTWH(h.x, h.y, h.def.w, h.def.h);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(mistRect, const Radius.circular(18)),
+            Paint()
+              ..shader = LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  const Color(0xFFC026D3).withValues(alpha: 0.35),
+                  const Color(0xFF7E22CE).withValues(alpha: 0.72),
+                ],
+              ).createShader(mistRect),
+          );
+          for (double bx = h.x + 28; bx < h.x + h.def.w - 20; bx += 54) {
+            final by = h.y + 16 + sin(engine.worldTime * 3.2 + bx * 0.05) * 6;
+            canvas.drawCircle(Offset(bx, by), 7, Paint()..color = const Color(0xFFF0ABFC).withValues(alpha: 0.55));
+          }
+          break;
+
+        case HazardKind.portal:
+          // Dönen büyülü çok halkalı ışınlanma portalı!
+          final pulse = sin(engine.worldTime * 6) * 4;
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset(h.x, h.y), width: 46 + pulse, height: 76 + pulse),
+            Paint()..color = const Color(0xFFC026D3).withValues(alpha: 0.35),
+          );
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset(h.x, h.y), width: 38, height: 68),
+            Paint()..color = const Color(0xFF9333EA),
+          );
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset(h.x, h.y), width: 22, height: 46),
+            Paint()..color = const Color(0xFF38BDF8),
+          );
+          canvas.drawOval(
+            Rect.fromCenter(center: Offset(h.x, h.y), width: 38, height: 68),
+            Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = const Color(0xFFFDE047),
+          );
+          _drawText(canvas, 'PORTAL', Offset(h.x, h.y - 46), 10, const Color(0xFFF0ABFC));
+          break;
+
+        case HazardKind.rollingBoulder:
+          // Taş kaya fırlatma oyuğu
+          canvas.drawCircle(Offset(h.x, h.y), 18, Paint()..color = const Color(0xFF44403C));
+          canvas.drawCircle(Offset(h.x, h.y), 18, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
+          break;
+
+        case HazardKind.pendulum:
+          final bx = h.x + sin(h.angle) * h.def.orbitRadius;
+          final by = h.y + cos(h.angle) * h.def.orbitRadius;
+          // Zincir halkaları
+          canvas.drawLine(
+            Offset(h.x, h.y),
+            Offset(bx, by),
+            Paint()..color = const Color(0xFF94A3B8)..strokeWidth = 5,
+          );
+          canvas.drawCircle(Offset(h.x, h.y), 9, Paint()..color = const Color(0xFF475569));
+          // Dikenli dev demir gülle
+          for (int i = 0; i < 8; i++) {
+            final a = i * pi / 4 + h.angle;
+            canvas.drawLine(
+              Offset(bx, by),
+              Offset(bx + cos(a) * 24, by + sin(a) * 24),
+              Paint()..color = const Color(0xFFE2E8F0)..strokeWidth = 4..strokeCap = StrokeCap.round,
+            );
+          }
+          canvas.drawCircle(Offset(bx, by), 17, Paint()..color = const Color(0xFF334155));
+          canvas.drawCircle(Offset(bx - 5, by - 5), 5, Paint()..color = Colors.white30);
+          canvas.drawCircle(Offset(bx, by), 17, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink);
           break;
       }
     }
   }
 
   // -------------------------------------------------------------------------
-  // COLLECTIBLES (STARS, HEARTS, GOLDEN CASTLE KEY)
+  // 8 ÇEŞİT EŞYA & SÜPER GÜÇ İKSİRLERİ
   // -------------------------------------------------------------------------
   void _drawCollectibles(Canvas canvas) {
     for (final c in engine.collectibles) {
       if (c.collected) continue;
-      final cy = c.def.y + sin(c.bobPhase) * 6;
+      if (c.def.x < engine.cameraX - 40 ||
+          c.def.x > engine.cameraX + LevelBlueprints.viewportWidth + 40) {
+        continue;
+      }
+      final cy = c.def.y + sin(c.bobPhase) * 5.5;
       final center = Offset(c.def.x, cy);
 
       switch (c.def.kind) {
         case CollectibleKind.star:
           _drawStar(canvas, center, 16, const Color(0xFFFFD54F), _ink);
           break;
+
+        case CollectibleKind.coin:
+          // 3D dönen altın sikke!
+          canvas.save();
+          canvas.translate(center.dx, center.dy);
+          final spinW = (0.35 + 0.65 * cos(engine.worldTime * 5 + c.bobPhase).abs());
+          canvas.scale(spinW, 1.0);
+          canvas.drawCircle(Offset.zero, 11, Paint()..color = const Color(0xFFFFCA3A));
+          canvas.drawCircle(Offset.zero, 7, Paint()..color = const Color(0xFFF59E0B));
+          canvas.drawCircle(Offset.zero, 11, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = _ink);
+          canvas.restore();
+          break;
+
+        case CollectibleKind.gem:
+          canvas.drawCircle(center, 18, Paint()..color = const Color(0xFFEC4899).withValues(alpha: 0.25));
+          final diamond = Path()
+            ..moveTo(center.dx, center.dy - 15)
+            ..lineTo(center.dx + 12, center.dy)
+            ..lineTo(center.dx, center.dy + 15)
+            ..lineTo(center.dx - 12, center.dy)
+            ..close();
+          canvas.drawPath(diamond, Paint()..color = const Color(0xFFEC4899));
+          canvas.drawPath(
+            Path()
+              ..moveTo(center.dx, center.dy - 11)
+              ..lineTo(center.dx + 6, center.dy - 2)
+              ..lineTo(center.dx, center.dy + 2)
+              ..lineTo(center.dx - 6, center.dy - 2)
+              ..close(),
+            Paint()..color = const Color(0xFFFBCFE8),
+          );
+          canvas.drawPath(diamond, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = _ink);
+          break;
+
         case CollectibleKind.heart:
           _drawHeart(canvas, center, 15, const Color(0xFFF43F5E));
           break;
+
+        case CollectibleKind.speedElixir:
+          // Parlayan mavi Clash Royale iksir şişesi!
+          canvas.drawCircle(center, 22, Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.28));
+          canvas.drawCircle(Offset(center.dx, center.dy + 3), 12, Paint()..color = const Color(0xFF0EA5E9));
+          canvas.drawCircle(Offset(center.dx - 3, center.dy), 4, Paint()..color = const Color(0xFFBAE6FD));
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromLTWH(center.dx - 5, center.dy - 15, 10, 8), const Radius.circular(3)),
+            Paint()..color = const Color(0xFFD97706),
+          );
+          canvas.drawCircle(Offset(center.dx, center.dy + 3), 12, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = _ink);
+          _drawText(canvas, 'HIZ', Offset(center.dx, center.dy - 24), 10, const Color(0xFF7DD3FC));
+          break;
+
+        case CollectibleKind.doubleJumpFeather:
+          // Altın Kanatlı Zıplama Tüyü!
+          canvas.drawCircle(center, 22, Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.28));
+          final feather = Path()
+            ..moveTo(center.dx - 10, center.dy + 12)
+            ..quadraticBezierTo(center.dx - 12, center.dy - 12, center.dx + 12, center.dy - 12)
+            ..quadraticBezierTo(center.dx + 10, center.dy + 6, center.dx - 10, center.dy + 12)
+            ..close();
+          canvas.drawPath(feather, Paint()..color = const Color(0xFFFFD54F));
+          canvas.drawPath(feather, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = _ink);
+          _drawText(canvas, '2x ZIPLAMA', Offset(center.dx, center.dy - 24), 10, const Color(0xFFFDE047));
+          break;
+
+        case CollectibleKind.fireSwordOrb:
+          // Ateş Kılıcı Enerji Küresi!
+          canvas.drawCircle(center, 23, Paint()..color = const Color(0xFFFF6B35).withValues(alpha: 0.32));
+          canvas.drawCircle(center, 13, Paint()..color = const Color(0xFFEA580C));
+          canvas.drawCircle(center, 8, Paint()..color = const Color(0xFFFEF08A));
+          canvas.drawCircle(center, 13, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = _ink);
+          _drawText(canvas, 'ATEŞ KILICI', Offset(center.dx, center.dy - 24), 10, const Color(0xFFFDBA74));
+          break;
+
         case CollectibleKind.castleKey:
-          // Radiant golden halo + ornate Castle Key!
           canvas.drawCircle(
             center,
             26 + sin(engine.worldTime * 6) * 3,
             Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.28),
           );
           final keyPaint = Paint()..color = const Color(0xFFFFCA3A);
-          final stroke = Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2.8
-            ..color = _ink;
+          final stroke = Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink;
           canvas.drawCircle(Offset(center.dx - 10, center.dy), 10, keyPaint);
           canvas.drawCircle(Offset(center.dx - 10, center.dy), 10, stroke);
           canvas.drawCircle(Offset(center.dx - 10, center.dy), 4, Paint()..color = const Color(0xFF312E81));
@@ -784,14 +1375,26 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // CARTOON ENEMIES (GOBLIN, SNOW SLIME, FIRE IMP, STORM BAT)
+  // 7 ÇEŞİT 3D GÖLGELİ ÇİZGİ FİLM DÜŞMAN
   // -------------------------------------------------------------------------
   void _drawEnemies(Canvas canvas) {
     for (final e in engine.enemies) {
       if (!e.alive) continue;
+      if (e.x + e.w < engine.cameraX - 60 ||
+          e.x > engine.cameraX + LevelBlueprints.viewportWidth + 60) {
+        continue;
+      }
       final cx = e.x + e.w / 2;
       final cy = e.y + e.h / 2;
-      final hop = sin(e.animTime * 9).abs() * 5;
+      final hop = e.def.kind == EnemyKind.mushroomKnight ? 0.0 : sin(e.animTime * 9).abs() * 5;
+
+      // Zemin gölgesi
+      if (e.def.kind != EnemyKind.stormBat) {
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(cx, e.y + e.h - 2), width: e.w * 0.85, height: 10),
+          Paint()..color = Colors.black.withValues(alpha: 0.25),
+        );
+      }
 
       canvas.save();
       canvas.translate(cx, cy - hop);
@@ -800,30 +1403,23 @@ class GameCanvasPainter extends CustomPainter {
       final flash = e.hurtFlash > 0;
       switch (e.def.kind) {
         case EnemyKind.goblin:
-          // Cheeky Clash Royale green goblin
           canvas.drawOval(const Rect.fromLTWH(-20, -18, 40, 38),
               Paint()..color = flash ? Colors.white : const Color(0xFF4ADE80));
-          // Pointy goblin ears
           final earL = Path()..moveTo(-18, -8)..lineTo(-30, -14)..lineTo(-16, 2)..close();
           final earR = Path()..moveTo(18, -8)..lineTo(30, -14)..lineTo(16, 2)..close();
           canvas.drawPath(earL, Paint()..color = const Color(0xFF22C55E));
           canvas.drawPath(earR, Paint()..color = const Color(0xFF22C55E));
-          // Brown tunic belt
           canvas.drawRect(const Rect.fromLTWH(-16, 8, 32, 12), Paint()..color = const Color(0xFF92400E));
-          // Big cartoon eyes
+          // Mini mızrak
+          canvas.drawLine(const Offset(14, 12), const Offset(28, -14), Paint()..color = const Color(0xFF78350F)..strokeWidth = 4);
           canvas.drawCircle(const Offset(-6, -4), 6, Paint()..color = const Color(0xFFFEF08A));
           canvas.drawCircle(const Offset(8, -4), 6, Paint()..color = const Color(0xFFFEF08A));
           canvas.drawCircle(const Offset(-4, -4), 3, Paint()..color = _ink);
           canvas.drawCircle(const Offset(10, -4), 3, Paint()..color = _ink);
-          // Outline
-          canvas.drawOval(
-            const Rect.fromLTWH(-20, -18, 40, 38),
-            Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink,
-          );
+          canvas.drawOval(const Rect.fromLTWH(-20, -18, 40, 38), Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink);
           break;
 
         case EnemyKind.snowSlime:
-          // Bouncy cute frosty slime
           final body = RRect.fromRectAndCorners(
             const Rect.fromLTWH(-21, -18, 42, 38),
             topLeft: const Radius.circular(22),
@@ -832,19 +1428,18 @@ class GameCanvasPainter extends CustomPainter {
             bottomRight: const Radius.circular(10),
           );
           canvas.drawRRect(body, Paint()..color = flash ? Colors.white : const Color(0xFF7DD3FC));
+          canvas.drawCircle(const Offset(-8, -10), 5, Paint()..color = Colors.white54);
           canvas.drawCircle(const Offset(-6, -3), 4.5, Paint()..color = _ink);
           canvas.drawCircle(const Offset(9, -3), 4.5, Paint()..color = _ink);
-          // Cute orange carrot nose
           final nose = Path()..moveTo(2, 1)..lineTo(18, 4)..lineTo(2, 7)..close();
           canvas.drawPath(nose, Paint()..color = const Color(0xFFF97316));
           canvas.drawRRect(body, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink);
           break;
 
         case EnemyKind.fireImp:
-          // Cute glowing Fire Spirit (Clash Royale Fire Spirit vibe!)
           final flame = Path()
             ..moveTo(-18, 16)
-            ..quadraticBezierTo(-22, -8, 0, -24)
+            ..quadraticBezierTo(-22, -8, 0, -26 - sin(e.animTime * 16) * 3)
             ..quadraticBezierTo(22, -8, 18, 16)
             ..close();
           canvas.drawPath(flame, Paint()..color = flash ? Colors.white : const Color(0xFFF97316));
@@ -855,18 +1450,9 @@ class GameCanvasPainter extends CustomPainter {
           break;
 
         case EnemyKind.stormBat:
-          // Flapping purple Clash Royale Bat
           final flap = sin(e.animTime * 18) * 10;
-          final wingL = Path()
-            ..moveTo(-10, 0)
-            ..lineTo(-28, -14 + flap)
-            ..lineTo(-22, 8 + flap * 0.5)
-            ..close();
-          final wingR = Path()
-            ..moveTo(10, 0)
-            ..lineTo(28, -14 + flap)
-            ..lineTo(22, 8 + flap * 0.5)
-            ..close();
+          final wingL = Path()..moveTo(-10, 0)..lineTo(-28, -14 + flap)..lineTo(-22, 8 + flap * 0.5)..close();
+          final wingR = Path()..moveTo(10, 0)..lineTo(28, -14 + flap)..lineTo(22, 8 + flap * 0.5)..close();
           canvas.drawPath(wingL, Paint()..color = const Color(0xFF7C3AED));
           canvas.drawPath(wingR, Paint()..color = const Color(0xFF7C3AED));
           canvas.drawCircle(Offset.zero, 15, Paint()..color = flash ? Colors.white : const Color(0xFF9333EA));
@@ -876,10 +1462,51 @@ class GameCanvasPainter extends CustomPainter {
           canvas.drawCircle(const Offset(7, -2), 2, Paint()..color = _ink);
           canvas.drawCircle(Offset.zero, 15, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink);
           break;
+
+        case EnemyKind.mushroomKnight:
+          // Zıplayan Mantar Şövalye (benekli mor şapka + mini kalkan!)
+          final stem = RRect.fromRectAndRadius(const Rect.fromLTWH(-14, -4, 28, 26), const Radius.circular(8));
+          canvas.drawRRect(stem, Paint()..color = flash ? Colors.white : const Color(0xFFFEF3C7));
+          canvas.drawRRect(stem, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
+          canvas.drawArc(const Rect.fromLTWH(-25, -28, 50, 34), pi, pi, true, Paint()..color = const Color(0xFFA855F7));
+          canvas.drawCircle(const Offset(-10, -16), 4.5, Paint()..color = Colors.white);
+          canvas.drawCircle(const Offset(8, -18), 5, Paint()..color = Colors.white);
+          canvas.drawArc(const Rect.fromLTWH(-25, -28, 50, 34), pi, pi, true, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink);
+          canvas.drawCircle(const Offset(-5, 5), 3.4, Paint()..color = _ink);
+          canvas.drawCircle(const Offset(7, 5), 3.4, Paint()..color = _ink);
+          break;
+
+        case EnemyKind.desertArcher:
+          // Kum Mumyası Okçu (sargı bezleri + altın başlık + yay!)
+          final body = RRect.fromRectAndRadius(const Rect.fromLTWH(-16, -20, 32, 42), const Radius.circular(10));
+          canvas.drawRRect(body, Paint()..color = flash ? Colors.white : const Color(0xFFFEF3C7));
+          for (double y = -12; y <= 14; y += 8) {
+            canvas.drawLine(Offset(-15, y), Offset(15, y + 2), Paint()..color = const Color(0xFFD97706)..strokeWidth = 2);
+          }
+          canvas.drawRect(const Rect.fromLTWH(-16, -18, 32, 6), Paint()..color = const Color(0xFFFFCA3A));
+          canvas.drawCircle(const Offset(-5, -8), 3.6, Paint()..color = const Color(0xFFEF4444));
+          canvas.drawCircle(const Offset(7, -8), 3.6, Paint()..color = const Color(0xFFEF4444));
+          // Yay
+          canvas.drawArc(const Rect.fromLTWH(8, -14, 16, 28), -1.3, 2.6, false, Paint()..style = PaintingStyle.stroke..strokeWidth = 3.2..color = const Color(0xFF92400E));
+          canvas.drawRRect(body, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink);
+          break;
+
+        case EnemyKind.skeletonKnight:
+          // Zırhlı İskelet Şövalye (parlayan mavi gözler + boynuzlu miğfer + kılıç!)
+          final armor = RRect.fromRectAndRadius(const Rect.fromLTWH(-18, -22, 36, 46), const Radius.circular(10));
+          canvas.drawRRect(armor, Paint()..color = flash ? Colors.white : const Color(0xFF475569));
+          canvas.drawCircle(const Offset(0, -14), 14, Paint()..color = const Color(0xFFE2E8F0));
+          // Boynuzlu miğfer
+          canvas.drawArc(const Rect.fromLTWH(-16, -30, 32, 22), pi, pi, true, Paint()..color = const Color(0xFF334155));
+          canvas.drawCircle(const Offset(-5, -13), 4, Paint()..color = const Color(0xFF38BDF8));
+          canvas.drawCircle(const Offset(7, -13), 4, Paint()..color = const Color(0xFF38BDF8));
+          // Zindan kılıcı
+          canvas.drawLine(const Offset(18, 8), const Offset(28, -18), Paint()..color = const Color(0xFFCBD5E1)..strokeWidth = 5..strokeCap = StrokeCap.round);
+          canvas.drawRRect(armor, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink);
+          break;
       }
       canvas.restore();
 
-      // Tiny enemy HP pips if damaged
       if (e.hp < e.maxHp) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(Rect.fromLTWH(e.x + 6, e.y - 12, e.w - 12, 6), const Radius.circular(3)),
@@ -897,7 +1524,7 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // PRINCESS YAĞMUR (LEVEL 5 — BLUE & PINK MIXED DRESS, MEDIUM BROWN HAIR!)
+  // PRENSES YAĞMUR (FİNAL BÖLÜM — KRİSTAL KÜRE & KURTARMA ANİMASYONU)
   // -------------------------------------------------------------------------
   void _drawPrincess(Canvas canvas) {
     final p = engine.princess;
@@ -907,20 +1534,13 @@ class GameCanvasPainter extends CustomPainter {
     final px = p.x;
     final py = p.y + bob;
 
-    // Suspension chain from throne ceiling if cage intact
     if (!p.cageBroken) {
       canvas.drawLine(
         Offset(px, 84),
         Offset(px, py - 56),
-        Paint()
-          ..color = const Color(0xFFFFCA3A)
-          ..strokeWidth = 4,
+        Paint()..color = const Color(0xFFFFCA3A)..strokeWidth = 4,
       );
-      canvas.drawCircle(
-        Offset(px, 86),
-        6,
-        Paint()..color = const Color(0xFFFFCA3A),
-      );
+      canvas.drawCircle(Offset(px, 86), 6, Paint()..color = const Color(0xFFFFCA3A));
     }
 
     canvas.save();
@@ -928,68 +1548,27 @@ class GameCanvasPainter extends CustomPainter {
 
     final princessImg = sprites?.princessAvatar;
     if (!p.cageBroken && princessImg != null) {
-      // Soft blue & pink royal aura glow behind crystal orb
-      canvas.drawCircle(
-        Offset.zero,
-        62,
-        Paint()..color = const Color(0xFFF472B6).withValues(alpha: 0.28),
-      );
-      canvas.drawCircle(
-        Offset.zero,
-        54,
-        Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.25),
-      );
-
-      // Clip high-res Clash Royale Princess Yağmur portrait cleanly inside crystal bubble
+      canvas.drawCircle(Offset.zero, 62, Paint()..color = const Color(0xFFF472B6).withValues(alpha: 0.28));
+      canvas.drawCircle(Offset.zero, 54, Paint()..color = const Color(0xFF38BDF8).withValues(alpha: 0.25));
       canvas.save();
-      canvas.clipPath(
-        Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: 50)),
-      );
+      canvas.clipPath(Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: 50)));
       canvas.drawImageRect(
         princessImg,
-        Rect.fromLTWH(
-          0,
-          0,
-          princessImg.width.toDouble(),
-          princessImg.height.toDouble(),
-        ),
+        Rect.fromLTWH(0, 0, princessImg.width.toDouble(), princessImg.height.toDouble()),
         Rect.fromCircle(center: Offset.zero, radius: 52),
         Paint()..filterQuality = FilterQuality.high,
       );
       canvas.restore();
-
-      // Golden-pink glossy crystal bubble rim
-      canvas.drawCircle(
-        Offset.zero,
-        52,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4.2
-          ..color = const Color(0xFFFFCA3A),
-      );
-      canvas.drawCircle(
-        Offset.zero,
-        55.5,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..color = const Color(0xFFF472B6),
-      );
-      // Glossy highlight arc on crystal bubble
+      canvas.drawCircle(Offset.zero, 52, Paint()..style = PaintingStyle.stroke..strokeWidth = 4.2..color = const Color(0xFFFFCA3A));
+      canvas.drawCircle(Offset.zero, 55.5, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.4..color = const Color(0xFFF472B6));
       canvas.drawArc(
         Rect.fromCircle(center: Offset.zero, radius: 44),
         -2.45,
         1.15,
         false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4.5
-          ..strokeCap = StrokeCap.round
-          ..color = Colors.white.withValues(alpha: 0.72),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 4.5..strokeCap = StrokeCap.round..color = Colors.white.withValues(alpha: 0.72),
       );
     } else {
-      // Animated full-body Princess Yağmur gliding down & running to Yağız!
-      // 1. Medium-length wavy chestnut-brown back hair (Yarı uzun saçlı!)
       final hairBack = Path()
         ..moveTo(-20, -14)
         ..quadraticBezierTo(-28, 6, -22, 22)
@@ -998,15 +1577,8 @@ class GameCanvasPainter extends CustomPainter {
         ..quadraticBezierTo(28, 6, 20, -14)
         ..close();
       canvas.drawPath(hairBack, Paint()..color = const Color(0xFF6D3B23));
-      canvas.drawPath(
-        hairBack,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.6
-          ..color = _ink,
-      );
+      canvas.drawPath(hairBack, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
 
-      // 2. Blue & Pink Mixed Fairy-Tale Princess Gown (Mavi-Pembe Karışık Elbise!)
       final skirtRect = const Rect.fromLTWH(-26, 8, 52, 42);
       final skirtPath = Path()
         ..moveTo(-12, 8)
@@ -1019,141 +1591,25 @@ class GameCanvasPainter extends CustomPainter {
         skirtPath,
         Paint()
           ..shader = const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [
-              Color(0xFF38BDF8),
-              Color(0xFFF472B6),
-              Color(0xFF38BDF8),
-            ],
+            colors: [Color(0xFF38BDF8), Color(0xFFF472B6), Color(0xFF38BDF8)],
           ).createShader(skirtRect),
       );
-      final centerPanel = Path()
-        ..moveTo(-7, 10)
-        ..lineTo(7, 10)
-        ..lineTo(13, 49)
-        ..quadraticBezierTo(0, 53, -13, 49)
-        ..close();
+      final centerPanel = Path()..moveTo(-7, 10)..lineTo(7, 10)..lineTo(13, 49)..quadraticBezierTo(0, 53, -13, 49)..close();
       canvas.drawPath(centerPanel, Paint()..color = const Color(0xFFF472B6));
-      canvas.drawPath(
-        skirtPath,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.6
-          ..color = _ink,
-      );
-
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(-11, -3, 22, 16),
-          const Radius.circular(6),
-        ),
-        Paint()..color = const Color(0xFF38BDF8),
-      );
-      canvas.drawCircle(
-        const Offset(-14, 2),
-        6,
-        Paint()..color = const Color(0xFFF9A8D4),
-      );
-      canvas.drawCircle(
-        const Offset(14, 2),
-        6,
-        Paint()..color = const Color(0xFFF9A8D4),
-      );
-
-      final waveAngle = -0.7 + sin(p.animTime * 8) * 0.35;
-      canvas.save();
-      canvas.translate(-14, 3);
-      canvas.rotate(waveAngle);
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          const Rect.fromLTWH(-14, -3, 14, 6),
-          const Radius.circular(3),
-        ),
-        Paint()..color = const Color(0xFFFFD5B8),
-      );
-      canvas.restore();
-
-      canvas.drawCircle(
-        const Offset(0, -16),
-        17,
-        Paint()..color = const Color(0xFFFFD5B8),
-      );
-      final bangs = Path()
-        ..moveTo(-17, -18)
-        ..quadraticBezierTo(-6, -34, 10, -31)
-        ..quadraticBezierTo(18, -26, 17, -15)
-        ..quadraticBezierTo(6, -24, -4, -19)
-        ..quadraticBezierTo(-12, -23, -17, -18)
-        ..close();
-      canvas.drawPath(bangs, Paint()..color = const Color(0xFF7C4429));
-      canvas.drawCircle(
-        const Offset(-9, -12),
-        3,
-        Paint()..color = const Color(0xFFFDA4AF),
-      );
-      canvas.drawCircle(
-        const Offset(9, -12),
-        3,
-        Paint()..color = const Color(0xFFFDA4AF),
-      );
+      canvas.drawPath(skirtPath, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
+      canvas.drawRRect(RRect.fromRectAndRadius(const Rect.fromLTWH(-11, -3, 22, 16), const Radius.circular(6)), Paint()..color = const Color(0xFF38BDF8));
+      canvas.drawCircle(const Offset(0, -16), 17, Paint()..color = const Color(0xFFFFD5B8));
       canvas.drawCircle(const Offset(-6, -16), 3.2, Paint()..color = _ink);
       canvas.drawCircle(const Offset(6, -16), 3.2, Paint()..color = _ink);
-      canvas.drawCircle(const Offset(-7, -17), 1.1, Paint()..color = Colors.white);
-      canvas.drawCircle(const Offset(5, -17), 1.1, Paint()..color = Colors.white);
-      canvas.drawArc(
-        const Rect.fromLTWH(-5, -13, 10, 7),
-        0.1,
-        pi - 0.2,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.2
-          ..color = const Color(0xFF9F1239),
-      );
-      canvas.drawCircle(
-        const Offset(0, -16),
-        17,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = _ink,
-      );
-
-      final tiara = Path()
-        ..moveTo(-10, -30)
-        ..lineTo(-8, -40)
-        ..lineTo(-3, -34)
-        ..lineTo(0, -43)
-        ..lineTo(3, -34)
-        ..lineTo(8, -40)
-        ..lineTo(10, -30)
-        ..close();
+      canvas.drawCircle(const Offset(0, -16), 17, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5..color = _ink);
+      final tiara = Path()..moveTo(-10, -30)..lineTo(-8, -40)..lineTo(-3, -34)..lineTo(0, -43)..lineTo(3, -34)..lineTo(8, -40)..lineTo(10, -30)..close();
       canvas.drawPath(tiara, Paint()..color = const Color(0xFFFFD54F));
-      canvas.drawPath(
-        tiara,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2
-          ..color = _ink,
-      );
-      canvas.drawCircle(
-        const Offset(0, -34),
-        2.5,
-        Paint()..color = const Color(0xFFF43F5E),
-      );
+      canvas.drawPath(tiara, Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = _ink);
     }
 
     canvas.restore();
 
-    // Nameplate & Speech Bubble positioned cleanly clear of top HUD
-    _drawText(
-      canvas,
-      'Prenses Yağmur',
-      Offset(px, py + 66),
-      12.5,
-      const Color(0xFFF9A8D4),
-    );
+    _drawText(canvas, 'Prenses Yağmur', Offset(px, py + 66), 12.5, const Color(0xFFF9A8D4));
     if (p.cheerTimer > 0) {
       _drawSpeechBubble(
         canvas,
@@ -1165,13 +1621,12 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // FINAL BOSS: PHOTO-ACCURATE CALICO CAT KING (ONLY LEVEL 5!)
+  // FİNAL BOSS: KRAL KALİKO (SADECE 8. BÖLÜM!)
   // -------------------------------------------------------------------------
   void _drawBoss(Canvas canvas) {
     final b = engine.boss;
     if (b == null) return;
 
-    // Ground target indicator during Mega Pounce windup
     if (b.action == BossAction.megaPounceWindup) {
       canvas.drawOval(
         Rect.fromCenter(center: Offset(b.targetX + 56, LevelBlueprints.groundY - 4), width: 110, height: 22),
@@ -1183,7 +1638,6 @@ class GameCanvasPainter extends CustomPainter {
     final cx = b.x + CalicoBossState.width / 2;
     final bottomY = b.y + CalicoBossState.height;
 
-    // Ground contact shadow
     canvas.drawOval(
       Rect.fromCenter(center: Offset(cx, LevelBlueprints.groundY - 2), width: 102, height: 18),
       Paint()..color = Colors.black.withValues(alpha: 0.34),
@@ -1197,7 +1651,6 @@ class GameCanvasPainter extends CustomPainter {
     double rot = 0.0;
 
     if (b.isDefeated) {
-      // Minimal, adorable cartoonish defeat: gentle sleepy squish & wobble!
       final settle = min(1.0, b.defeatTime * 1.4);
       scaleY = 1.0 - settle * 0.22;
       scaleX = (b.facingRight ? -1.0 : 1.0) * (1.0 + settle * 0.12);
@@ -1222,10 +1675,7 @@ class GameCanvasPainter extends CustomPainter {
     if (bossImg != null) {
       final paint = Paint()..filterQuality = FilterQuality.high;
       if (b.hurtFlash > 0) {
-        paint.colorFilter = const ColorFilter.mode(
-          Color(0xAAFFFFFF),
-          BlendMode.srcATop,
-        );
+        paint.colorFilter = const ColorFilter.mode(Color(0xAAFFFFFF), BlendMode.srcATop);
       }
       canvas.drawImageRect(
         bossImg,
@@ -1234,27 +1684,19 @@ class GameCanvasPainter extends CustomPainter {
         paint,
       );
     } else {
-      // Fallback cartoon calico cat in unit tests without decoded images
       canvas.drawOval(const Rect.fromLTWH(-46, -120, 92, 118), Paint()..color = const Color(0xFFFFF8F0));
     }
-
     canvas.restore();
 
-    // Cute spinning golden cartoon stars & dizzy halo on minimal defeat!
     if (b.isDefeated) {
       final haloCenter = Offset(cx, b.y + 18);
       canvas.drawOval(
         Rect.fromCenter(center: haloCenter, width: 76, height: 20),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = const Color(0xFFFFF59D).withValues(alpha: 0.75),
+        Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5..color = const Color(0xFFFFF59D).withValues(alpha: 0.75),
       );
       for (int i = 0; i < 3; i++) {
         final a = b.defeatTime * 4.2 + i * (2 * pi / 3);
-        final sx = haloCenter.dx + cos(a) * 38;
-        final sy = haloCenter.dy + sin(a) * 10;
-        _drawStar(canvas, Offset(sx, sy), 9, const Color(0xFFFFD54F), _ink);
+        _drawStar(canvas, Offset(haloCenter.dx + cos(a) * 38, haloCenter.dy + sin(a) * 10), 9, const Color(0xFFFFD54F), _ink);
       }
     }
 
@@ -1264,11 +1706,34 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // PLAYER: ŞÖVALYE YAĞIZ (TURKISH AY-YILDIZ & ATATÜRK ARMOR SPRITE!)
+  // ŞÖVALYE YAĞIZ (HAYALET İZ + ATEŞ KILICI + ÇİFT ZIPLAMA + AY-YILDIZ KALKANI)
   // -------------------------------------------------------------------------
   void _drawPlayer(Canvas canvas) {
     final p = engine.player;
-    // Blink gracefully while invulnerable
+    final knightImg = sprites?.knight;
+
+    // 1. Hız İksiri mavi hayalet izleri (Afterimages!)
+    if (knightImg != null) {
+      for (final g in p.afterimages) {
+        final alpha = (g.life / g.maxLife).clamp(0.0, 1.0) * 0.42;
+        canvas.save();
+        canvas.translate(g.x + PlayerState.width / 2, g.y + PlayerState.height);
+        canvas.scale(g.facingRight ? 1.0 : -1.0, 1.0);
+        canvas.drawImageRect(
+          knightImg,
+          Rect.fromLTWH(0, 0, knightImg.width.toDouble(), knightImg.height.toDouble()),
+          const Rect.fromLTWH(-43, -92, 86, 98),
+          Paint()
+            ..colorFilter = ColorFilter.mode(
+              g.color.withValues(alpha: alpha),
+              BlendMode.srcATop,
+            )
+            ..color = Colors.white.withValues(alpha: alpha),
+        );
+        canvas.restore();
+      }
+    }
+
     if (p.invulnTimer > 0 && ((p.invulnTimer * 16).floor().isEven)) {
       return;
     }
@@ -1276,12 +1741,29 @@ class GameCanvasPainter extends CustomPainter {
     final cx = p.x + PlayerState.width / 2;
     final bottomY = p.y + PlayerState.height;
 
-    // Ground shadow
     if (p.onGround) {
       canvas.drawOval(
         Rect.fromCenter(center: Offset(cx, bottomY - 1), width: 48, height: 11),
         Paint()..color = Colors.black.withValues(alpha: 0.28),
       );
+    }
+
+    // Aktif Ateş Kılıcı / Çift Zıplama halesi
+    if (p.hasFireSword) {
+      canvas.drawCircle(
+        Offset(cx, p.y + PlayerState.height / 2),
+        44,
+        Paint()..color = const Color(0xFFFF6B35).withValues(alpha: 0.18),
+      );
+    }
+    if (p.hasDoubleJump) {
+      for (final side in [-1.0, 1.0]) {
+        canvas.drawCircle(
+          Offset(cx + side * 24, bottomY - 10 + sin(engine.worldTime * 10) * 3),
+          5,
+          Paint()..color = const Color(0xFFFDE047).withValues(alpha: 0.8),
+        );
+      }
     }
 
     canvas.save();
@@ -1293,7 +1775,6 @@ class GameCanvasPainter extends CustomPainter {
     canvas.rotate(runTilt);
     canvas.scale((p.facingRight ? 1.0 : -1.0) * p.squashX, p.squashY);
 
-    final knightImg = sprites?.knight;
     const drawW = 86.0;
     const drawH = 98.0;
     final dst = const Rect.fromLTWH(-drawW / 2, -drawH + 6, drawW, drawH);
@@ -1312,10 +1793,9 @@ class GameCanvasPainter extends CustomPainter {
       );
     }
 
-    // Golden-White Heroic Sword Slash Arc when attacking!
     if (p.attackTimer > 0) {
       final prog = 1.0 - (p.attackTimer / 0.25);
-      final arcRect = const Rect.fromLTWH(-8, -76, 98, 78);
+      final arcRect = const Rect.fromLTWH(-8, -76, 102, 80);
       canvas.drawArc(
         arcRect,
         -1.35 + prog * 0.65,
@@ -1323,9 +1803,10 @@ class GameCanvasPainter extends CustomPainter {
         false,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 14 * (1.0 - prog * 0.5)
+          ..strokeWidth = (p.hasFireSword ? 18 : 14) * (1.0 - prog * 0.5)
           ..strokeCap = StrokeCap.round
-          ..color = const Color(0xFFFFD54F).withValues(alpha: 0.85),
+          ..color = (p.hasFireSword ? const Color(0xFFFF6B35) : const Color(0xFFFFD54F))
+              .withValues(alpha: 0.88),
       );
       canvas.drawArc(
         arcRect,
@@ -1336,30 +1817,17 @@ class GameCanvasPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 6 * (1.0 - prog * 0.4)
           ..strokeCap = StrokeCap.round
-          ..color = Colors.white,
+          ..color = p.hasFireSword ? const Color(0xFFFEF08A) : Colors.white,
       );
     }
 
     canvas.restore();
 
-    // Radiant Turkish Ay-Yıldız Shield Dome when KALKAN is active!
     if (p.isShieldActive || p.shieldFlashTimer > 0) {
       final center = Offset(cx, p.y + PlayerState.height * 0.48);
       final alpha = p.shieldFlashTimer > 0 ? 0.55 : 0.28;
-      canvas.drawCircle(
-        center,
-        48,
-        Paint()..color = const Color(0xFFEF4444).withValues(alpha: alpha),
-      );
-      canvas.drawCircle(
-        center,
-        48,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
-          ..color = const Color(0xFFFFCA3A),
-      );
-      // Glowing white crescent on shield front
+      canvas.drawCircle(center, 48, Paint()..color = const Color(0xFFEF4444).withValues(alpha: alpha));
+      canvas.drawCircle(center, 48, Paint()..style = PaintingStyle.stroke..strokeWidth = 4..color = const Color(0xFFFFCA3A));
       final dir = p.facingRight ? 1.0 : -1.0;
       final sc = Offset(center.dx + dir * 24, center.dy);
       final cres = Path.combine(
@@ -1372,7 +1840,7 @@ class GameCanvasPainter extends CustomPainter {
   }
 
   // -------------------------------------------------------------------------
-  // PROJECTILES
+  // MERMİLER, PARÇACIKLAR & METİNLER
   // -------------------------------------------------------------------------
   void _drawProjectiles(Canvas canvas) {
     for (final pr in engine.projectiles) {
@@ -1390,21 +1858,14 @@ class GameCanvasPainter extends CustomPainter {
           canvas.drawCircle(Offset.zero, pr.radius * 0.65, Paint()..color = const Color(0xFFFEF08A));
           break;
         case ProjectileKind.yarnBall:
-          // Cute colorful royal pink-magenta giant yarn ball!
           canvas.drawCircle(Offset.zero, pr.radius, Paint()..color = const Color(0xFFEC4899));
-          final stripe = Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3
-            ..color = const Color(0xFFFBCFE8);
+          final stripe = Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = const Color(0xFFFBCFE8);
           canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: pr.radius * 0.72), -1, 2.2, false, stripe);
           canvas.drawArc(Rect.fromCircle(center: Offset.zero, radius: pr.radius * 0.45), 1.4, 2.4, false, stripe);
           canvas.drawCircle(Offset.zero, pr.radius, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.8..color = _ink);
           break;
         case ProjectileKind.fishBone:
-          final bonePaint = Paint()
-            ..color = pr.fromPlayer ? const Color(0xFF38BDF8) : Colors.white
-            ..strokeWidth = 3.2
-            ..strokeCap = StrokeCap.round;
+          final bonePaint = Paint()..color = pr.fromPlayer ? const Color(0xFF38BDF8) : Colors.white..strokeWidth = 3.2..strokeCap = StrokeCap.round;
           canvas.drawLine(const Offset(-14, 0), const Offset(14, 0), bonePaint);
           canvas.drawLine(const Offset(-6, -8), const Offset(-6, 8), bonePaint);
           canvas.drawLine(const Offset(2, -9), const Offset(2, 9), bonePaint);
@@ -1413,12 +1874,42 @@ class GameCanvasPainter extends CustomPainter {
           break;
         case ProjectileKind.shockwave:
           canvas.rotate(-pr.spin);
-          final wave = Path()
-            ..moveTo(-16, 12)
-            ..quadraticBezierTo(0, -18, 16, 12)
-            ..close();
+          final wave = Path()..moveTo(-16, 12)..quadraticBezierTo(0, -18, 16, 12)..close();
           canvas.drawPath(wave, Paint()..color = const Color(0xFFFFCA3A));
           canvas.drawPath(wave, Paint()..style = PaintingStyle.stroke..strokeWidth = 2.6..color = _ink);
+          break;
+        case ProjectileKind.arrow:
+          canvas.rotate(-pr.spin);
+          final dir = pr.vx >= 0 ? 1.0 : -1.0;
+          canvas.scale(dir, 1);
+          canvas.drawLine(const Offset(-14, 0), const Offset(12, 0), Paint()..color = pr.fromPlayer ? const Color(0xFF38BDF8) : const Color(0xFFFDE68A)..strokeWidth = 3.6);
+          final tip = Path()..moveTo(16, 0)..lineTo(8, -5)..lineTo(8, 5)..close();
+          canvas.drawPath(tip, Paint()..color = Colors.white);
+          break;
+        case ProjectileKind.boulder:
+          canvas.drawCircle(Offset.zero, pr.radius, Paint()..color = const Color(0xFF78716C));
+          canvas.drawCircle(const Offset(-6, -5), 5, Paint()..color = const Color(0xFFA8A29E));
+          canvas.drawCircle(const Offset(6, 6), 4, Paint()..color = const Color(0xFF57534E));
+          canvas.drawCircle(Offset.zero, pr.radius, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..color = _ink);
+          break;
+        case ProjectileKind.swordWave:
+          canvas.rotate(-pr.spin);
+          final dir = pr.vx >= 0 ? 1.0 : -1.0;
+          canvas.scale(dir, 1);
+          canvas.drawArc(
+            const Rect.fromLTWH(-18, -22, 34, 44),
+            -1.2,
+            2.4,
+            false,
+            Paint()..style = PaintingStyle.stroke..strokeWidth = 10..strokeCap = StrokeCap.round..color = const Color(0xFFFF6B35),
+          );
+          canvas.drawArc(
+            const Rect.fromLTWH(-14, -18, 28, 36),
+            -1.1,
+            2.2,
+            false,
+            Paint()..style = PaintingStyle.stroke..strokeWidth = 4.5..strokeCap = StrokeCap.round..color = const Color(0xFFFEF08A),
+          );
           break;
       }
       canvas.restore();
@@ -1474,8 +1965,6 @@ class GameCanvasPainter extends CustomPainter {
     );
   }
 
-  // --- Geometry Helpers ---
-
   void _drawStar(Canvas canvas, Offset center, double r, Color fill, Color stroke) {
     final path = Path();
     for (int i = 0; i < 10; i++) {
@@ -1507,11 +1996,7 @@ class GameCanvasPainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: const TextStyle(
-          color: _ink,
-          fontSize: 12,
-          fontWeight: FontWeight.w900,
-        ),
+        style: const TextStyle(color: _ink, fontSize: 12, fontWeight: FontWeight.w900),
       ),
       textDirection: TextDirection.ltr,
     )..layout(maxWidth: 190);
@@ -1544,11 +2029,7 @@ class GameCanvasPainter extends CustomPainter {
     final fillTp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
-          fontSize: size,
-          fontWeight: FontWeight.w900,
-          color: color,
-        ),
+        style: TextStyle(fontSize: size, fontWeight: FontWeight.w900, color: color),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

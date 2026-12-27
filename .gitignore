@@ -52,3 +52,4 @@ android/keystore/
 android/key.properties
 *.apk
 !downloads/*.apk
+android/build/

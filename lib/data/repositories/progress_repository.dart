@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-/// Tracks player progression across the 5 Clash Royale-style adventure levels.
+import '../../domain/levels/level_blueprints.dart';
+
+/// Tracks player progression across all 8 Clash Royale-style adventure levels.
 class ProgressRepository extends ChangeNotifier {
   int _highestUnlockedLevel = 1;
   final Map<int, int> _crownsByLevel = {};
@@ -15,6 +17,8 @@ class ProgressRepository extends ChangeNotifier {
 
   int get totalCrowns =>
       _crownsByLevel.values.fold<int>(0, (sum, c) => sum + c);
+
+  int get maxPossibleCrowns => LevelBlueprints.totalLevels * 3;
 
   int get totalStars =>
       _starsByLevel.values.fold<int>(0, (sum, s) => sum + s);
@@ -36,18 +40,19 @@ class ProgressRepository extends ChangeNotifier {
       _starsByLevel[levelNumber] = starsCollected;
     }
 
-    if (levelNumber < 5 && _highestUnlockedLevel <= levelNumber) {
+    if (levelNumber < LevelBlueprints.totalLevels &&
+        _highestUnlockedLevel <= levelNumber) {
       _highestUnlockedLevel = levelNumber + 1;
     }
-    if (levelNumber == 5) {
+    if (levelNumber == LevelBlueprints.totalLevels) {
       _hasRescuedPrincess = true;
     }
     notifyListeners();
   }
 
-  /// Optional practice unlock so players can also test any chapter freely.
+  /// Practice unlock so players can jump straight into any chapter freely.
   void unlockAllForPractice() {
-    _highestUnlockedLevel = 5;
+    _highestUnlockedLevel = LevelBlueprints.totalLevels;
     notifyListeners();
   }
 
